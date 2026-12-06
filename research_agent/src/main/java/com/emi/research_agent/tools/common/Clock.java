@@ -1,4 +1,4 @@
-package com.emi.research_agent.tools;
+package com.emi.research_agent.tools.common;
 
 import java.time.Instant;
 

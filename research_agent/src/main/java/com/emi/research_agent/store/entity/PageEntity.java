@@ -11,6 +11,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
@@ -40,6 +41,9 @@ public class PageEntity {
     @Column(name = "page_text", nullable = false, columnDefinition = "TEXT")
     private String pageText;
 
+    @Column(name = "published_date")
+    private LocalDate publishedDate;
+
     @Column(name = "retrieved_at", nullable = false)
     private Instant retrievedAt;
 
@@ -53,6 +57,19 @@ public class PageEntity {
         this.url = page.url();
         this.title = page.title();
         this.pageText = page.pageText();
+        this.publishedDate = page.publishedDate();
         this.retrievedAt = page.retrievedAt();
+    }
+
+    public ResearchStore.PageRecord toRecord() {
+        return new ResearchStore.PageRecord(
+                id,
+                run.getId(),
+                urlHash,
+                url,
+                title,
+                pageText,
+                publishedDate,
+                retrievedAt);
     }
 }

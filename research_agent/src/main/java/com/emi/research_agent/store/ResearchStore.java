@@ -4,6 +4,7 @@ import com.emi.research_agent.assemble.Brief;
 import com.emi.research_agent.orchestrator.RunState;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -20,6 +21,8 @@ public interface ResearchStore {
     void saveStep(StepRecord step);
 
     void savePage(PageRecord page);
+
+    Optional<PageRecord> findPage(UUID runId, String urlHash);
 
     void saveClaim(ClaimRecord claim);
 
@@ -55,6 +58,7 @@ public interface ResearchStore {
             String url,
             String title,
             String pageText,
+            LocalDate publishedDate,
             Instant retrievedAt
     ) {
     }

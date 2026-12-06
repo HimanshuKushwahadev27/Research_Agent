@@ -12,6 +12,7 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -86,8 +87,10 @@ class JpaResearchStoreTest {
 
         researchStore.saveStep(new ResearchStore.StepRecord(
                 UUID.randomUUID(), runId, "identify-abc", "IDENTIFY", "abc", "{}", "COMPLETED", now, now));
+        var pageId = UUID.randomUUID();
         researchStore.savePage(new ResearchStore.PageRecord(
-                UUID.randomUUID(), runId, "url-hash", "https://example.com", "Example", "Page text", now));
+                pageId, runId, "url-hash", "https://example.com", "Example", "Page text",
+                LocalDate.parse("2026-12-01"), now));
         researchStore.saveClaim(new ResearchStore.ClaimRecord(
                 UUID.randomUUID(), runId, "overview", "{\"id\":\"claim-1\"}", now));
         researchStore.saveTraceEvent(new ResearchStore.TraceEventRecord(
@@ -95,6 +98,10 @@ class JpaResearchStoreTest {
 
         assertThat(stepRepository.count()).isEqualTo(1);
         assertThat(pageRepository.count()).isEqualTo(1);
+        assertThat(researchStore.findPage(runId, "url-hash"))
+                .contains(new ResearchStore.PageRecord(
+                        pageId, runId, "url-hash",
+                        "https://example.com", "Example", "Page text", LocalDate.parse("2026-12-01"), now));
         assertThat(claimRepository.count()).isEqualTo(1);
         assertThat(traceEventRepository.count()).isEqualTo(1);
     }

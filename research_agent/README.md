@@ -35,3 +35,7 @@ Flyway creates the run, checkpoint, fetched-page, claim, and trace-event tables.
 By default, H2 stores data in `~/company-research-agent`. To use PostgreSQL, provide
 `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` environment variables with a PostgreSQL
 JDBC URL and credentials.
+
+## THE FLOW 
+
+Tavily finds pages → our fetcher retrieves page text → Gemini proposes claims → Groq checks each claim → only verified claims go into the brief.

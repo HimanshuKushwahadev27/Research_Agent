@@ -15,6 +15,47 @@ spring:
     hibernate:
       ddl-auto: validate
 
+research:
+  tools:
+    gemini:
+      api-key: ${GEMINI_API_KEY:}
+      base-url: https://generativelanguage.googleapis.com/v1beta
+      model: ${GEMINI_MODEL:gemini-2.5-flash}
+      timeout: 45s
+      max-output-tokens: 4096
+    groq:
+      api-key: ${GROQ_API_KEY:}
+      base-url: https://api.groq.com/openai/v1
+      model: ${GROQ_VERIFIER_MODEL:openai/gpt-oss-20b}
+      timeout: 45s
+      max-output-tokens: 2048
+    tavily:
+      api-key: ${TAVILY_API_KEY:}
+      base-url: https://api.tavily.com/search
+      timeout: 20s
+      max-results: 10
+      blocked-domains: []
+    fetch:
+      connect-timeout: 5s
+      timeout: 15s
+      max-response-bytes: 1048576
+      max-redirects: 5
+      user-agent: CompanyResearchAgent/1.0
+      chunk-max-chars: 4000
+    retry:
+      max-attempts: 3
+      initial-delay: 200ms
+      max-delay: 2s
+    pricing:
+      models:
+        # Set current provider rates before using these figures for cost decisions.
+        gemini-2.5-flash:
+          input-usd-per-million: ${GEMINI_INPUT_USD_PER_MILLION:0}
+          output-usd-per-million: ${GEMINI_OUTPUT_USD_PER_MILLION:0}
+        openai/gpt-oss-20b:
+          input-usd-per-million: ${GROQ_INPUT_USD_PER_MILLION:0}
+          output-usd-per-million: ${GROQ_OUTPUT_USD_PER_MILLION:0}
+
 management:
   endpoints:
     web:

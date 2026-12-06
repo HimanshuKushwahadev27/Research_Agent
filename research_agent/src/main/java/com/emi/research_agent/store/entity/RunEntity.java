@@ -53,6 +53,10 @@ public class RunEntity {
         return new ResearchStore.RunRecord(id, companyInputJson, status, state, createdAt, updatedAt);
     }
 
+    public UUID getId() {
+        return id;
+    }
+
     public void updateState(RunState state, Instant updatedAt) {
         this.state = state;
         this.updatedAt = updatedAt;

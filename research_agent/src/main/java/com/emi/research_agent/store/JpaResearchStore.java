@@ -76,6 +76,12 @@ public class JpaResearchStore implements ResearchStore {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Optional<PageRecord> findPage(UUID runId, String urlHash) {
+        return pageRepository.findByRun_IdAndUrlHash(runId, urlHash).map(PageEntity::toRecord);
+    }
+
+    @Override
     public void saveClaim(ClaimRecord claim) {
         var run = runRepository.getReferenceById(claim.runId());
         claimRepository.save(new ClaimEntity(claim, run));
