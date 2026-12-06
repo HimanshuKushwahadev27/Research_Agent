@@ -18,7 +18,7 @@ target/
 *.iws
 *.iml
 *.ipr
-
+.github/copilot-instructions.md
 ### NetBeans ###
 /nbproject/private/
 /nbbuild/
@@ -31,3 +31,10 @@ build/
 
 ### VS Code ###
 .vscode/
+.env
+.env.*
+!.env.example
+application-local.yml
+application-local.yaml
+*.pem
+*.key

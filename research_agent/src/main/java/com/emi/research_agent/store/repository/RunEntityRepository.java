@@ -1,0 +1,12 @@
+package com.emi.research_agent.store.repository;
+
+import com.emi.research_agent.store.entity.RunEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.UUID;
+
+/**
+ * Spring Data repository for research run rows.
+ */
+public interface RunEntityRepository extends JpaRepository<RunEntity, UUID> {
+}

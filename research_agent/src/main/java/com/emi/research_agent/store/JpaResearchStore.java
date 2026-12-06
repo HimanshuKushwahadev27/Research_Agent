@@ -1,0 +1,89 @@
+package com.emi.research_agent.store;
+
+import com.emi.research_agent.store.entity.ClaimEntity;
+import com.emi.research_agent.store.entity.PageEntity;
+import com.emi.research_agent.store.entity.RunEntity;
+import com.emi.research_agent.store.entity.StepEntity;
+import com.emi.research_agent.store.entity.TraceEventEntity;
+import com.emi.research_agent.orchestrator.RunState;
+import com.emi.research_agent.store.repository.ClaimEntityRepository;
+import com.emi.research_agent.store.repository.PageEntityRepository;
+import com.emi.research_agent.store.repository.RunEntityRepository;
+import com.emi.research_agent.store.repository.StepEntityRepository;
+import com.emi.research_agent.store.repository.TraceEventEntityRepository;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+@Transactional
+public class JpaResearchStore implements ResearchStore {
+    private final RunEntityRepository runRepository;
+    private final StepEntityRepository stepRepository;
+    private final PageEntityRepository pageRepository;
+    private final ClaimEntityRepository claimRepository;
+    private final TraceEventEntityRepository traceEventRepository;
+
+    public JpaResearchStore(
+            RunEntityRepository runRepository,
+            StepEntityRepository stepRepository,
+            PageEntityRepository pageRepository,
+            ClaimEntityRepository claimRepository,
+            TraceEventEntityRepository traceEventRepository
+    ) {
+        this.runRepository = runRepository;
+        this.stepRepository = stepRepository;
+        this.pageRepository = pageRepository;
+        this.claimRepository = claimRepository;
+        this.traceEventRepository = traceEventRepository;
+    }
+
+    @Override
+    public void createRun(RunRecord run) {
+        runRepository.save(new RunEntity(run));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<RunRecord> findRun(UUID runId) {
+        return runRepository.findById(runId).map(RunEntity::toRecord);
+    }
+
+    @Override
+    public boolean updateRunState(UUID runId, RunState state, Instant updatedAt) {
+        return runRepository.findById(runId)
+                .map(run -> {
+                    run.updateState(state, updatedAt);
+                    runRepository.save(run);
+                    return true;
+                })
+                .orElse(false);
+    }
+
+    @Override
+    public void saveStep(StepRecord step) {
+        var run = runRepository.getReferenceById(step.runId());
+        stepRepository.save(new StepEntity(step, run));
+    }
+
+    @Override
+    public void savePage(PageRecord page) {
+        var run = runRepository.getReferenceById(page.runId());
+        pageRepository.save(new PageEntity(page, run));
+    }
+
+    @Override
+    public void saveClaim(ClaimRecord claim) {
+        var run = runRepository.getReferenceById(claim.runId());
+        claimRepository.save(new ClaimEntity(claim, run));
+    }
+
+    @Override
+    public void saveTraceEvent(TraceEventRecord event) {
+        var run = runRepository.getReferenceById(event.runId());
+        traceEventRepository.save(new TraceEventEntity(event, run));
+    }
+}

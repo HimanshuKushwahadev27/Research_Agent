@@ -1,0 +1,60 @@
+package com.emi.research_agent.store.entity;
+
+import com.emi.research_agent.assemble.Brief;
+import com.emi.research_agent.orchestrator.RunState;
+import com.emi.research_agent.store.ResearchStore;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(name = "runs")
+public class RunEntity {
+    @Id
+    @Column(name = "run_id", nullable = false)
+    private UUID id;
+
+    @Column(name = "company_input_json", nullable = false, columnDefinition = "TEXT")
+    private String companyInputJson;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 32)
+    private Brief.Status status;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "state", nullable = false, length = 32)
+    private RunState state;
+
+    @Column(name = "created_at", nullable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    protected RunEntity() {
+    }
+
+    public RunEntity(ResearchStore.RunRecord run) {
+        this.id = run.id();
+        this.companyInputJson = run.companyInputJson();
+        this.status = run.status();
+        this.state = run.state();
+        this.createdAt = run.createdAt();
+        this.updatedAt = run.updatedAt();
+    }
+
+    public ResearchStore.RunRecord toRecord() {
+        return new ResearchStore.RunRecord(id, companyInputJson, status, state, createdAt, updatedAt);
+    }
+
+    public void updateState(RunState state, Instant updatedAt) {
+        this.state = state;
+        this.updatedAt = updatedAt;
+    }
+}

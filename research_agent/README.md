@@ -1,1 +1,37 @@
-# Research_Agent
+# Company Research Agent
+
+## Primitives
+
+- Java 21
+- Spring Boot 3.5
+- Maven wrapper
+
+## Run
+
+```bash
+./mvnw spring-boot:run
+```
+
+Health check:
+
+```bash
+curl http://localhost:8080/actuator/health
+```
+
+## Test
+
+```bash
+./mvnw test
+```
+
+## Brief contract and persistence
+
+The JSON response contract is defined by the Draft 2020-12 schema at
+[`src/main/resources/schema/brief.schema.json`](src/main/resources/schema/brief.schema.json).
+It requires the eight fixed research sections and source-backed claims with evidence
+quotes and offsets. The Java brief model is validated against this schema before use.
+
+Flyway creates the run, checkpoint, fetched-page, claim, and trace-event tables.
+By default, H2 stores data in `~/company-research-agent`. To use PostgreSQL, provide
+`DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` environment variables with a PostgreSQL
+JDBC URL and credentials.

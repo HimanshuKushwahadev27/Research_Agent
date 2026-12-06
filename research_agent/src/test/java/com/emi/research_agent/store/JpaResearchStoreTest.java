@@ -1,0 +1,101 @@
+package com.emi.research_agent.store;
+
+import com.emi.research_agent.assemble.Brief;
+import com.emi.research_agent.orchestrator.RunState;
+import com.emi.research_agent.store.repository.ClaimEntityRepository;
+import com.emi.research_agent.store.repository.PageEntityRepository;
+import com.emi.research_agent.store.repository.StepEntityRepository;
+import com.emi.research_agent.store.repository.TraceEventEntityRepository;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.context.annotation.Import;
+
+import java.time.Instant;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@DataJpaTest
+@Import(JpaResearchStore.class)
+class JpaResearchStoreTest {
+    private final ResearchStore researchStore;
+    private final StepEntityRepository stepRepository;
+    private final PageEntityRepository pageRepository;
+    private final ClaimEntityRepository claimRepository;
+    private final TraceEventEntityRepository traceEventRepository;
+
+    @Autowired
+    JpaResearchStoreTest(
+            ResearchStore researchStore,
+            StepEntityRepository stepRepository,
+            PageEntityRepository pageRepository,
+            ClaimEntityRepository claimRepository,
+            TraceEventEntityRepository traceEventRepository
+    ) {
+        this.researchStore = researchStore;
+        this.stepRepository = stepRepository;
+        this.pageRepository = pageRepository;
+        this.claimRepository = claimRepository;
+        this.traceEventRepository = traceEventRepository;
+    }
+
+    @Test
+    void createsUpdatesAndReloadsRun() {
+        var runId = UUID.randomUUID();
+        var createdAt = Instant.parse("2026-12-06T09:00:00Z");
+        var initial = new ResearchStore.RunRecord(
+                runId,
+                "{\"name\":\"Example\"}",
+                Brief.Status.PARTIAL,
+                RunState.CREATED,
+                createdAt,
+                createdAt);
+
+        researchStore.createRun(initial);
+
+        assertThat(researchStore.updateRunState(
+                runId,
+                RunState.RESEARCHING,
+                createdAt.plusSeconds(5))).isTrue();
+        assertThat(researchStore.findRun(runId))
+                .contains(new ResearchStore.RunRecord(
+                        runId,
+                        "{\"name\":\"Example\"}",
+                        Brief.Status.PARTIAL,
+                        RunState.RESEARCHING,
+                        createdAt,
+                        createdAt.plusSeconds(5)));
+        assertThat(researchStore.updateRunState(
+                UUID.randomUUID(),
+                RunState.COMPLETED,
+                createdAt.plusSeconds(10))).isFalse();
+    }
+
+    @Test
+    void savesCheckpointsPagesClaimsAndTraceEvents() {
+        var runId = UUID.randomUUID();
+        var now = Instant.parse("2026-12-06T09:00:00Z");
+        researchStore.createRun(new ResearchStore.RunRecord(
+                runId,
+                "{\"name\":\"Example\"}",
+                Brief.Status.PARTIAL,
+                RunState.CREATED,
+                now,
+                now));
+
+        researchStore.saveStep(new ResearchStore.StepRecord(
+                UUID.randomUUID(), runId, "identify-abc", "IDENTIFY", "abc", "{}", "COMPLETED", now, now));
+        researchStore.savePage(new ResearchStore.PageRecord(
+                UUID.randomUUID(), runId, "url-hash", "https://example.com", "Example", "Page text", now));
+        researchStore.saveClaim(new ResearchStore.ClaimRecord(
+                UUID.randomUUID(), runId, "overview", "{\"id\":\"claim-1\"}", now));
+        researchStore.saveTraceEvent(new ResearchStore.TraceEventRecord(
+                UUID.randomUUID(), runId, "LLM_CALL", "gemini", "{}", "{}", 10, 5, 120, "SUCCESS", null, now));
+
+        assertThat(stepRepository.count()).isEqualTo(1);
+        assertThat(pageRepository.count()).isEqualTo(1);
+        assertThat(claimRepository.count()).isEqualTo(1);
+        assertThat(traceEventRepository.count()).isEqualTo(1);
+    }
+}
