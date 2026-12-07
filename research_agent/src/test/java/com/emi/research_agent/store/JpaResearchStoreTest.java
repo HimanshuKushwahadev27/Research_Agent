@@ -107,4 +107,42 @@ class JpaResearchStoreTest {
         assertThat(claimRepository.count()).isEqualTo(1);
         assertThat(traceEventRepository.count()).isEqualTo(1);
     }
+
+    @Test
+    void findsAllStoredPageVersionsByTheirFinalRedirectUrl() {
+        var runId = UUID.randomUUID();
+        var now = Instant.parse("2026-12-06T09:00:00Z");
+        researchStore.createRun(new ResearchStore.RunRecord(
+                runId,
+                "{\"name\":\"Example\"}",
+                Brief.Status.PARTIAL,
+                RunState.CREATED,
+                now,
+                now));
+        String finalUrl = "https://example.com/company";
+        var firstPage = new ResearchStore.PageRecord(
+                UUID.randomUUID(),
+                runId,
+                "first-request-hash",
+                finalUrl,
+                "Company",
+                "First version",
+                null,
+                now);
+        var secondPage = new ResearchStore.PageRecord(
+                UUID.randomUUID(),
+                runId,
+                "second-request-hash",
+                finalUrl,
+                "Company",
+                "Second version",
+                null,
+                now.plusSeconds(5));
+        researchStore.savePage(firstPage);
+        researchStore.savePage(secondPage);
+
+        assertThat(researchStore.findPagesByRunAndUrl(runId, finalUrl))
+                .containsExactly(secondPage, firstPage);
+        assertThat(researchStore.findPagesByRunAndUrl(UUID.randomUUID(), finalUrl)).isEmpty();
+    }
 }

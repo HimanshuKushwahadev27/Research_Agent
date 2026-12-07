@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+// Which real company does the user mean, and can we prove it(usage CompanyIdentificationResult)? This service orchestrates the company identification process by searching for candidate pages, fetching them, and using an LLM to identify the company based on the fetched sources. It also handles caching of results and error handling.
 @Service
 @RequiredArgsConstructor
 public class CompanyIdentificationService {

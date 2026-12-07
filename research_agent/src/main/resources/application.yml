@@ -16,6 +16,13 @@ spring:
       ddl-auto: validate
 
 research:
+  loop:
+    max-rounds: 3
+    max-consecutive-no-progress-searches: 3
+    max-queries-per-question: 2
+    max-pages-per-question: 5
+    max-concurrent-fetches: 4
+    max-chunks-per-page: 4
   tools:
     gemini:
       api-key: ${GEMINI_API_KEY:}

@@ -18,6 +18,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -76,6 +77,14 @@ public class JpaResearchStore implements ResearchStore {
     @Transactional(readOnly = true)
     public Optional<PageRecord> findPage(UUID runId, String urlHash) {
         return pageRepository.findByRun_IdAndUrlHash(runId, urlHash).map(PageEntity::toRecord);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PageRecord> findPagesByRunAndUrl(UUID runId, String url) {
+        return pageRepository.findAllByRun_IdAndUrlOrderByRetrievedAtDesc(runId, url).stream()
+                .map(PageEntity::toRecord)
+                .toList();
     }
 
     @Override

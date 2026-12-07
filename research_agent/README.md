@@ -38,4 +38,4 @@ JDBC URL and credentials.
 
 ## THE FLOW 
 
-Tavily finds candidate pages → our fetcher retrieves page text → Gemini resolves the company identity from fetched evidence (or returns not found / needs clarification) → Gemini proposes claims → Groq checks each claim → only verified claims go into the brief.
+Tavily finds candidate pages → our fetcher retrieves page text → Gemini resolves the company identity from fetched evidence (or returns not found / needs clarification) → Gemini plans section-specific research questions → the research loop ranks and fetches sources, filters wrong-company pages, and records source-backed notes → Gemini extracts atomic claims with quotes checked against stored page text → Groq independently verifies claims → only verified claims go into the brief.

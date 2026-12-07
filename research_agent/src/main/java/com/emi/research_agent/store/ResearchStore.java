@@ -5,6 +5,7 @@ import com.emi.research_agent.orchestrator.RunState;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -25,6 +26,8 @@ public interface ResearchStore {
     void savePage(PageRecord page);
 
     Optional<PageRecord> findPage(UUID runId, String urlHash);
+
+    List<PageRecord> findPagesByRunAndUrl(UUID runId, String url);
 
     void saveClaim(ClaimRecord claim);
 
