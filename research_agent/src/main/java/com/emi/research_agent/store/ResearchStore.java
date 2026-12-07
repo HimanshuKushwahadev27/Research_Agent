@@ -20,6 +20,8 @@ public interface ResearchStore {
 
     void saveStep(StepRecord step);
 
+    Optional<StepRecord> findStep(UUID runId, String stepKey);
+
     void savePage(PageRecord page);
 
     Optional<PageRecord> findPage(UUID runId, String urlHash);

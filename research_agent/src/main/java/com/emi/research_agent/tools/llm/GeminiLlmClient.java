@@ -7,6 +7,8 @@ import com.emi.research_agent.tools.dto.response.LlmResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import lombok.RequiredArgsConstructor;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -17,20 +19,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
+@RequiredArgsConstructor 
 public class GeminiLlmClient implements LlmClient {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final ToolClientProperties.ProviderConfig config;
-
-    public GeminiLlmClient(
-            HttpClient httpClient,
-            ObjectMapper objectMapper,
-            ToolClientProperties.ProviderConfig config
-    ) {
-        this.httpClient = httpClient;
-        this.objectMapper = objectMapper;
-        this.config = config;
-    }
 
     @Override
     public LlmResponse generateJson(LlmRequest request) {

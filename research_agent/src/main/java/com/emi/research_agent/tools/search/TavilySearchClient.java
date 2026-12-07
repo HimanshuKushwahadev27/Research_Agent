@@ -7,6 +7,8 @@ import com.emi.research_agent.tools.dto.response.SearchResult;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import lombok.RequiredArgsConstructor;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -19,20 +21,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 
+@RequiredArgsConstructor 
 public class TavilySearchClient implements SearchClient {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final ToolClientProperties.TavilyConfig config;
-
-    public TavilySearchClient(
-            HttpClient httpClient,
-            ObjectMapper objectMapper,
-            ToolClientProperties.TavilyConfig config
-    ) {
-        this.httpClient = httpClient;
-        this.objectMapper = objectMapper;
-        this.config = config;
-    }
 
     // create the request body for the Tavily API, send the request, handle the response, and return a list of SearchResult objects
     @Override

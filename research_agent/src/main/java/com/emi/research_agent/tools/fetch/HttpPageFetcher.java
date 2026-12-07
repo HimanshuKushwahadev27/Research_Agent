@@ -5,6 +5,9 @@ import com.emi.research_agent.tools.common.Clock;
 import com.emi.research_agent.tools.config.ToolClientProperties;
 import com.emi.research_agent.tools.dto.request.PageFetchRequest;
 import com.emi.research_agent.tools.dto.response.PageFetchResult;
+
+import lombok.RequiredArgsConstructor;
+
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 
@@ -22,23 +25,16 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.Locale;
 
+/**
+ * Fetches and extracts a publicly accessible web page over HTTP, following redirects and validating the URL using a FetchUrlGuard. It also enforces limits on response size and content type, and extracts the page text and metadata.
+ */
+@RequiredArgsConstructor 
 public class HttpPageFetcher implements PageFetcher {
     private final HttpClient httpClient;
     private final FetchUrlGuard urlGuard;
     private final Clock clock;
     private final ToolClientProperties.FetchConfig config;
 
-    public HttpPageFetcher(
-            HttpClient httpClient,
-            FetchUrlGuard urlGuard,
-            Clock clock,
-            ToolClientProperties.FetchConfig config
-    ) {
-        this.httpClient = httpClient;
-        this.urlGuard = urlGuard;
-        this.clock = clock;
-        this.config = config;
-    }
 
     @Override
     public PageFetchResult fetch(PageFetchRequest request) {

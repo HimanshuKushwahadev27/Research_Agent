@@ -6,6 +6,9 @@ import com.emi.research_agent.tools.dto.response.LlmResponse;
 import com.emi.research_agent.tools.dto.response.PageFetchResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import lombok.RequiredArgsConstructor;
+
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
@@ -13,23 +16,12 @@ import java.util.function.Supplier;
 
 // Records the input and output of tool calls(llm, search, fetch) for tracing and debugging purposes. It saves the trace events to a ResearchStore, including the input and output data, token counts, latency, status, and any errors that occurred during the tool call. The input and output data are serialized to JSON and redacted to remove any sensitive information before being saved.
 @Component
+@RequiredArgsConstructor 
 public class ToolCallRecorder {
     private final ResearchStore researchStore;
     private final ObjectMapper objectMapper;
     private final SecretRedactor redactor;
     private final Clock clock;
-
-    public ToolCallRecorder(
-            ResearchStore researchStore,
-            ObjectMapper objectMapper,
-            SecretRedactor redactor,
-            Clock clock
-    ) {
-        this.researchStore = researchStore;
-        this.objectMapper = objectMapper;
-        this.redactor = redactor;
-        this.clock = clock;
-    }
 
     public <T> T record(UUID runId, String tool, Object input, Supplier<T> action) {
         long startedAt = System.nanoTime();

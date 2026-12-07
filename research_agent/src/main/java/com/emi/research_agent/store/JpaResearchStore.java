@@ -11,6 +11,9 @@ import com.emi.research_agent.store.repository.PageEntityRepository;
 import com.emi.research_agent.store.repository.RunEntityRepository;
 import com.emi.research_agent.store.repository.StepEntityRepository;
 import com.emi.research_agent.store.repository.TraceEventEntityRepository;
+
+import lombok.RequiredArgsConstructor;
+
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +23,7 @@ import java.util.UUID;
 
 @Repository
 @Transactional
+@RequiredArgsConstructor 
 public class JpaResearchStore implements ResearchStore {
     private final RunEntityRepository runRepository;
     private final StepEntityRepository stepRepository;
@@ -27,19 +31,6 @@ public class JpaResearchStore implements ResearchStore {
     private final ClaimEntityRepository claimRepository;
     private final TraceEventEntityRepository traceEventRepository;
 
-    public JpaResearchStore(
-            RunEntityRepository runRepository,
-            StepEntityRepository stepRepository,
-            PageEntityRepository pageRepository,
-            ClaimEntityRepository claimRepository,
-            TraceEventEntityRepository traceEventRepository
-    ) {
-        this.runRepository = runRepository;
-        this.stepRepository = stepRepository;
-        this.pageRepository = pageRepository;
-        this.claimRepository = claimRepository;
-        this.traceEventRepository = traceEventRepository;
-    }
 
     @Override
     public void createRun(RunRecord run) {
@@ -67,6 +58,12 @@ public class JpaResearchStore implements ResearchStore {
     public void saveStep(StepRecord step) {
         var run = runRepository.getReferenceById(step.runId());
         stepRepository.save(new StepEntity(step, run));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<StepRecord> findStep(UUID runId, String stepKey) {
+        return stepRepository.findByRun_IdAndStepKey(runId, stepKey).map(StepEntity::toRecord);
     }
 
     @Override

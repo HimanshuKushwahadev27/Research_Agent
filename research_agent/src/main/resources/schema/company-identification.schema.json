@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Company identification response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "resolved_entity", "candidates", "explanation"],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["RESOLVED", "NEEDS_CLARIFICATION", "NOT_FOUND"]
+    },
+    "resolved_entity": {
+      "anyOf": [
+        { "$ref": "#/$defs/identity" },
+        { "type": "null" }
+      ]
+    },
+    "candidates": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/identity" }
+    },
+    "explanation": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonical_name", "domain", "country", "selection_reason", "evidence"],
+      "properties": {
+        "canonical_name": { "type": "string" },
+        "domain": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "country": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "selection_reason": { "type": "string" },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/evidence" }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "quote"],
+      "properties": {
+        "url": { "type": "string" },
+        "quote": { "type": "string" }
+      }
+    }
+  }
+}

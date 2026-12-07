@@ -63,4 +63,17 @@ public class StepEntity {
         this.createdAt = step.createdAt();
         this.updatedAt = step.updatedAt();
     }
+
+    public ResearchStore.StepRecord toRecord() {
+        return new ResearchStore.StepRecord(
+                id,
+                run.getId(),
+                stepKey,
+                stepType,
+                inputHash,
+                outputJson,
+                status,
+                createdAt,
+                updatedAt);
+    }
 }

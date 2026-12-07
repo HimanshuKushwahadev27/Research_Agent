@@ -3,6 +3,9 @@ package com.emi.research_agent.tools.fetch;
 import com.emi.research_agent.safety.FetchUrlGuard;
 import com.emi.research_agent.store.ResearchStore;
 import com.emi.research_agent.trace.ToolCallRecorder;
+
+import lombok.RequiredArgsConstructor;
+
 import com.emi.research_agent.tools.common.Clock;
 import com.emi.research_agent.tools.dto.request.PageFetchRequest;
 import com.emi.research_agent.tools.dto.response.PageFetchResult;
@@ -13,26 +16,16 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.UUID;
 
+/**
+ * A wrapper around a PageFetcher that records the request and response for tracing, and caches the fetched pages in a ResearchStore. It also validates the URL using a FetchUrlGuard before fetching.
+ */
+@RequiredArgsConstructor 
 public class TracedPageFetcher implements PageFetcher {
     private final PageFetcher delegate;
     private final FetchUrlGuard urlGuard;
     private final ResearchStore researchStore;
     private final ToolCallRecorder recorder;
     private final Clock clock;
-
-    public TracedPageFetcher(
-            PageFetcher delegate,
-            FetchUrlGuard urlGuard,
-            ResearchStore researchStore,
-            ToolCallRecorder recorder,
-            Clock clock
-    ) {
-        this.delegate = delegate;
-        this.urlGuard = urlGuard;
-        this.researchStore = researchStore;
-        this.recorder = recorder;
-        this.clock = clock;
-    }
 
     @Override
     public PageFetchResult fetch(PageFetchRequest request) {

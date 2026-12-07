@@ -2,11 +2,15 @@ package com.emi.research_agent.tools.llm;
 
 import com.emi.research_agent.budget.BudgetManager;
 import com.emi.research_agent.trace.ToolCallRecorder;
+
+import lombok.RequiredArgsConstructor;
+
 import com.emi.research_agent.tools.config.ToolClientProperties;
 import com.emi.research_agent.tools.dto.request.LlmRequest;
 import com.emi.research_agent.tools.dto.response.LlmResponse;
 
 
+@RequiredArgsConstructor 
 // A wrapper around an LLM client that records the request and response for tracing and charges the budget manager for the tokens used.
 public class TracedLlmClient implements LlmClient {
     private final String toolName;
@@ -14,20 +18,6 @@ public class TracedLlmClient implements LlmClient {
     private final ToolCallRecorder recorder;
     private final BudgetManager budgetManager;
     private final ToolClientProperties.RetryConfig retry;
-
-    public TracedLlmClient(
-            String toolName,
-            LlmClient delegate,
-            ToolCallRecorder recorder,
-            BudgetManager budgetManager,
-            ToolClientProperties.RetryConfig retry
-    ) {
-        this.toolName = toolName;
-        this.delegate = delegate;
-        this.recorder = recorder;
-        this.budgetManager = budgetManager;
-        this.retry = retry;
-    }
 
     @Override
     public LlmResponse generateJson(LlmRequest request) {

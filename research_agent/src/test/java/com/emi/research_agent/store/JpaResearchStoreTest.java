@@ -85,8 +85,9 @@ class JpaResearchStoreTest {
                 now,
                 now));
 
-        researchStore.saveStep(new ResearchStore.StepRecord(
-                UUID.randomUUID(), runId, "identify-abc", "IDENTIFY", "abc", "{}", "COMPLETED", now, now));
+        var step = new ResearchStore.StepRecord(
+                UUID.randomUUID(), runId, "identify-abc", "IDENTIFY", "abc", "{}", "COMPLETED", now, now);
+        researchStore.saveStep(step);
         var pageId = UUID.randomUUID();
         researchStore.savePage(new ResearchStore.PageRecord(
                 pageId, runId, "url-hash", "https://example.com", "Example", "Page text",
@@ -97,6 +98,7 @@ class JpaResearchStoreTest {
                 UUID.randomUUID(), runId, "LLM_CALL", "gemini", "{}", "{}", 10, 5, 120, "SUCCESS", null, now));
 
         assertThat(stepRepository.count()).isEqualTo(1);
+        assertThat(researchStore.findStep(runId, "identify-abc")).contains(step);
         assertThat(pageRepository.count()).isEqualTo(1);
         assertThat(researchStore.findPage(runId, "url-hash"))
                 .contains(new ResearchStore.PageRecord(

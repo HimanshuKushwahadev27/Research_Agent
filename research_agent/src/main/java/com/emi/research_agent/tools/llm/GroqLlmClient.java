@@ -7,6 +7,8 @@ import com.emi.research_agent.tools.dto.response.LlmResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import lombok.RequiredArgsConstructor;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -15,20 +17,12 @@ import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
 
+@RequiredArgsConstructor
 public class GroqLlmClient implements LlmClient {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final ToolClientProperties.ProviderConfig config;
 
-    public GroqLlmClient(
-            HttpClient httpClient,
-            ObjectMapper objectMapper,
-            ToolClientProperties.ProviderConfig config
-    ) {
-        this.httpClient = httpClient;
-        this.objectMapper = objectMapper;
-        this.config = config;
-    }
 
     //making the URI and body for the request to Groq API and sending the request and handling the response
     //also validating the response and returning the LlmResponse object
