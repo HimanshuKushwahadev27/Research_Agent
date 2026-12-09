@@ -16,6 +16,11 @@ spring:
       ddl-auto: validate
 
 research:
+  budget:
+    verification-assembly-reserve: 0.20
+    default-max-tokens: 120000
+    default-max-cost-usd: 1.00
+    default-max-seconds: 300
   loop:
     max-rounds: 3
     max-consecutive-no-progress-searches: 3
@@ -53,6 +58,9 @@ research:
       max-attempts: 3
       initial-delay: 200ms
       max-delay: 2s
+    circuit-breaker:
+      failure-threshold: 5
+      open-duration: 30s
     pricing:
       models:
         # Set current provider rates before using these figures for cost decisions.

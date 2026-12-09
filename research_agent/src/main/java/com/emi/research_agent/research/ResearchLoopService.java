@@ -1,5 +1,6 @@
 package com.emi.research_agent.research;
 
+import com.emi.research_agent.budget.RunBudgetLimitException;
 import com.emi.research_agent.assemble.Brief;
 import com.emi.research_agent.identify.CompanyIdentificationResult;
 import com.emi.research_agent.plan.ResearchPlan;
@@ -106,8 +107,13 @@ public class ResearchLoopService {
                         .map(QuestionState::questionWithCurrentStatus)
                         .toList();
                 var findings = notes.stream().map(ResearchLoopResult.ResearchNote::text).toList();
-                ResearchPlan plan = planner.plan(
-                        runId, request.resolvedEntity(), round, unresolved, findings);
+                ResearchPlan plan;
+                try {
+                    plan = planner.plan(runId, request.resolvedEntity(), round, unresolved, findings);
+                } catch (RunBudgetLimitException exception) {
+                    stopReason = stopReason(exception.limit());
+                    break;
+                }
 
                 for (ResearchPlan.Question question : plan.questions()) {
                     QuestionState state = questionStates.computeIfAbsent(question.id(), ignored ->
@@ -127,17 +133,23 @@ public class ResearchLoopService {
                         }
 
                         int previousNoteCount = notes.size();
-                        QueryOutcome outcome = searchAndResearch(
-                                request,
-                                round,
-                                question,
-                                query,
-                                state,
-                                notes,
-                                noteKeys,
-                                executor,
-                                counts,
-                                startedAt);
+                        QueryOutcome outcome;
+                        try {
+                            outcome = searchAndResearch(
+                                    request,
+                                    round,
+                                    question,
+                                    query,
+                                    state,
+                                    notes,
+                                    noteKeys,
+                                    executor,
+                                    counts,
+                                    startedAt);
+                        } catch (RunBudgetLimitException exception) {
+                            stopReason = stopReason(exception.limit());
+                            break;
+                        }
                         counts.searches++;
                         int addedNotes = notes.size() - previousNoteCount;
                         if (addedNotes > 0) {
@@ -147,7 +159,7 @@ public class ResearchLoopService {
                                     : ResearchPlan.Status.PARTIAL;
                         } else {
                             consecutiveNoProgress++;
-                            if (state.notesFound == 0) {
+                            if (state.notesFound == 0 && reachedLimit(request, startedAt).isEmpty()) {
                                 state.status = ResearchPlan.Status.UNANSWERABLE;
                             }
                         }
@@ -445,6 +457,10 @@ public class ResearchLoopService {
             ResearchLoopRequest request,
             Instant startedAt
     ) {
+        Optional<RunBudgetLimitException.Limit> budgetLimit = budgetManager.reachedLimit(request.runId());
+        if (budgetLimit.isPresent()) {
+            return Optional.of(stopReason(budgetLimit.get()));
+        }
         long elapsed = Math.max(0, clock.instant().getEpochSecond() - startedAt.getEpochSecond());
         if (elapsed >= request.limits().maxSeconds()) {
             return Optional.of(ResearchLoopResult.StopReason.TIME_LIMIT);
@@ -460,6 +476,14 @@ public class ResearchLoopService {
             return Optional.of(ResearchLoopResult.StopReason.COST_LIMIT);
         }
         return Optional.empty();
+    }
+
+    private ResearchLoopResult.StopReason stopReason(RunBudgetLimitException.Limit limit) {
+        return switch (limit) {
+            case TIME -> ResearchLoopResult.StopReason.TIME_LIMIT;
+            case TOKENS -> ResearchLoopResult.StopReason.TOKEN_LIMIT;
+            case COST -> ResearchLoopResult.StopReason.COST_LIMIT;
+        };
     }
 
     private boolean isOutsideRecentNewsWindow(LocalDate publishedDate, LocalDate cutoff) {

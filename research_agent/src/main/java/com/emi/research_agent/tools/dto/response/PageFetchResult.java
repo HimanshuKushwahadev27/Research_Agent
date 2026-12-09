@@ -37,6 +37,7 @@ public record PageFetchResult(Status status, FetchedPage page, String message) {
         UNSUPPORTED_CONTENT_TYPE,
         REDIRECT_LIMIT,
         UNSAFE_URL,
+        BUDGET_LIMIT,
         INTERRUPTED
     }
 

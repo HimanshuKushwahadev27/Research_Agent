@@ -23,6 +23,9 @@ public class RunEntity {
     @Column(name = "company_input_json", nullable = false, columnDefinition = "TEXT")
     private String companyInputJson;
 
+    @Column(name = "run_request_json", nullable = false, columnDefinition = "TEXT")
+    private String runRequestJson;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 32)
     private Brief.Status status;
@@ -43,6 +46,7 @@ public class RunEntity {
     public RunEntity(ResearchStore.RunRecord run) {
         this.id = run.id();
         this.companyInputJson = run.companyInputJson();
+        this.runRequestJson = run.runRequestJson();
         this.status = run.status();
         this.state = run.state();
         this.createdAt = run.createdAt();
@@ -50,14 +54,25 @@ public class RunEntity {
     }
 
     public ResearchStore.RunRecord toRecord() {
-        return new ResearchStore.RunRecord(id, companyInputJson, status, state, createdAt, updatedAt);
+        return new ResearchStore.RunRecord(
+                id, companyInputJson, runRequestJson, status, state, createdAt, updatedAt);
     }
 
     public UUID getId() {
         return id;
     }
 
+    public String getRunRequestJson() {
+        return runRequestJson;
+    }
+
     public void updateState(RunState state, Instant updatedAt) {
+        this.state = state;
+        this.updatedAt = updatedAt;
+    }
+
+    public void updateOutcome(Brief.Status status, RunState state, Instant updatedAt) {
+        this.status = status;
         this.state = state;
         this.updatedAt = updatedAt;
     }

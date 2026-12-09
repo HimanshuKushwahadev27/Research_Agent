@@ -1,0 +1,242 @@
+package com.emi.research_agent.orchestrator;
+
+import com.emi.research_agent.assemble.Brief;
+import com.emi.research_agent.assemble.BriefAssembler;
+import com.emi.research_agent.assemble.BriefAssemblyRequest;
+import com.emi.research_agent.assemble.BriefAssemblyResult;
+import com.emi.research_agent.budget.BudgetManager;
+import com.emi.research_agent.budget.InMemoryBudgetManager;
+import com.emi.research_agent.budget.RunBudgetProperties;
+import com.emi.research_agent.extract.ClaimExtractionResult;
+import com.emi.research_agent.extract.ClaimExtractionService;
+import com.emi.research_agent.identify.CompanyIdentificationResult;
+import com.emi.research_agent.identify.CompanyIdentificationService;
+import com.emi.research_agent.research.ResearchLoopRequest;
+import com.emi.research_agent.research.ResearchLoopResult;
+import com.emi.research_agent.research.ResearchLoopService;
+import com.emi.research_agent.plan.ResearchPlan;
+import com.emi.research_agent.store.ResearchStore;
+import com.emi.research_agent.tools.common.Clock;
+import com.emi.research_agent.tools.config.ToolClientProperties;
+import com.emi.research_agent.verify.ClaimVerificationResult;
+import com.emi.research_agent.verify.ClaimVerificationService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+class ResearchRunServiceTest {
+    @Test
+    void resumesFromSavedStagesWithoutRepeatingCompletedServices() {
+        var store = new TestResearchStore();
+        var identification = mock(CompanyIdentificationService.class);
+        var extractionService = mock(ClaimExtractionService.class);
+        var verificationService = mock(ClaimVerificationService.class);
+        var assemblyCalls = new AtomicInteger();
+        var now = Instant.parse("2026-06-01T00:00:00Z");
+        Clock clock = () -> now;
+        var toolProperties = new ToolClientProperties(
+                null, null, null, null, null,
+                new ToolClientProperties.PricingConfig(Map.of()));
+        BudgetManager budget = new InMemoryBudgetManager(toolProperties, clock, new RunBudgetProperties());
+        var researchCalls = new AtomicInteger();
+        var research = new ResearchLoopResult(
+                ResearchLoopResult.Status.PARTIAL,
+                List.of(new ResearchPlan.Question(
+                        "q1",
+                        Brief.SectionKey.OVERVIEW,
+                        "What does the company do?",
+                        ResearchPlan.Priority.HIGH,
+                        List.of("Example company products"),
+                        ResearchPlan.Status.OPEN)),
+                List.of(),
+                1,
+                1,
+                0,
+                0,
+                ResearchLoopResult.StopReason.MAX_ROUNDS);
+        var researchService = new StubResearchLoopService(research, researchCalls);
+        var assembler = new StubBriefAssembler(
+                new BriefAssemblyResult(
+                        BriefAssemblyResult.Status.UNAVAILABLE, null, null, null, "No brief was assembled."),
+                assemblyCalls);
+        var service = new ResearchRunService(
+                identification,
+                researchService,
+                extractionService,
+                verificationService,
+                assembler,
+                store,
+                budget,
+                new RunBudgetProperties(),
+                new RunCancellationRegistry(),
+                new ObjectMapper().findAndRegisterModules(),
+                clock);
+
+        var identity = new CompanyIdentificationResult(
+                CompanyIdentificationResult.Status.RESOLVED,
+                new CompanyIdentificationResult.Identity(
+                        "Example Company", "example.com", "US", "Official website",
+                        List.of(new CompanyIdentificationResult.Evidence(
+                                "https://example.com", "Example Company", 0, 15))),
+                List.of(),
+                "Company identity confirmed.");
+        var extraction = new ClaimExtractionResult(
+                ClaimExtractionResult.Status.COMPLETE, List.of(), 0, 0, 0, 0);
+        var verification = new ClaimVerificationResult(
+                ClaimVerificationResult.Status.COMPLETE,
+                List.of(),
+                new ClaimVerificationResult.Statistics(0, 0, 0, 0, 0),
+                0);
+        when(identification.identify(any(), any())).thenReturn(identity);
+        when(extractionService.extract(any(), any())).thenReturn(extraction);
+        when(verificationService.verify(any(), any())).thenReturn(verification);
+
+        var request = new ResearchRunRequest(
+                new Brief.CompanyInput("Example Company", "https://example.com", "US"),
+                null);
+        ResearchRunResult first = service.start(request);
+        assertThat(first.state()).isEqualTo(RunState.PARTIAL);
+        assertThat(first.unansweredQuestions()).extracting(ResearchPlan.Question::id).containsExactly("q1");
+        assertThat(store.findRun(first.runId()).orElseThrow().runRequestJson())
+                .contains("\"max_tokens\":40000")
+                .contains("\"max_cost_usd\":1.00")
+                .contains("\"max_seconds\":300");
+        store.updateRunState(first.runId(), RunState.INTERRUPTED, now);
+
+        ResearchRunResult resumed = service.resume(first.runId());
+
+        assertThat(resumed.state()).isEqualTo(RunState.PARTIAL);
+        verify(identification, times(1)).identify(any(), any());
+        assertThat(researchCalls.get()).isEqualTo(1);
+        verify(extractionService, times(1)).extract(any(), any());
+        verify(verificationService, times(1)).verify(any(), any());
+        assertThat(assemblyCalls.get()).isEqualTo(1);
+    }
+
+    private static final class StubResearchLoopService extends ResearchLoopService {
+        private final ResearchLoopResult result;
+        private final AtomicInteger calls;
+
+        private StubResearchLoopService(ResearchLoopResult result, AtomicInteger calls) {
+            super(null, null, null, null, null, null, null, null, null, null, null, null, null);
+            this.result = result;
+            this.calls = calls;
+        }
+
+        @Override
+        public ResearchLoopResult research(ResearchLoopRequest request) {
+            calls.incrementAndGet();
+            return result;
+        }
+    }
+
+    private static final class StubBriefAssembler extends BriefAssembler {
+        private final BriefAssemblyResult result;
+        private final AtomicInteger calls;
+
+        private StubBriefAssembler(BriefAssemblyResult result, AtomicInteger calls) {
+            super(null, null, null, null);
+            this.result = result;
+            this.calls = calls;
+        }
+
+        @Override
+        public BriefAssemblyResult assemble(BriefAssemblyRequest request) {
+            calls.incrementAndGet();
+            return result;
+        }
+    }
+
+    private static final class TestResearchStore implements ResearchStore {
+        private final Map<UUID, RunRecord> runs = new ConcurrentHashMap<>();
+        private final Map<String, StepRecord> steps = new ConcurrentHashMap<>();
+
+        @Override
+        public void createRun(RunRecord run) {
+            runs.put(run.id(), run);
+        }
+
+        @Override
+        public Optional<RunRecord> findRun(UUID runId) {
+            return Optional.ofNullable(runs.get(runId));
+        }
+
+        @Override
+        public List<RunRecord> findRunsByStates(List<RunState> states) {
+            return runs.values().stream().filter(run -> states.contains(run.state())).toList();
+        }
+
+        @Override
+        public boolean updateRunState(UUID runId, RunState state, Instant updatedAt) {
+            RunRecord run = runs.get(runId);
+            if (run == null) {
+                return false;
+            }
+            runs.put(runId, new RunRecord(
+                    run.id(), run.companyInputJson(), run.runRequestJson(), run.status(), state,
+                    run.createdAt(), updatedAt));
+            return true;
+        }
+
+        @Override
+        public boolean updateRunOutcome(UUID runId, Brief.Status status, RunState state, Instant updatedAt) {
+            RunRecord run = runs.get(runId);
+            if (run == null) {
+                return false;
+            }
+            runs.put(runId, new RunRecord(
+                    run.id(), run.companyInputJson(), run.runRequestJson(), status, state,
+                    run.createdAt(), updatedAt));
+            return true;
+        }
+
+        @Override
+        public void saveStep(StepRecord step) {
+            steps.put(step.stepKey(), step);
+        }
+
+        @Override
+        public Optional<StepRecord> findStep(UUID runId, String stepKey) {
+            return Optional.ofNullable(steps.get(stepKey));
+        }
+
+        @Override
+        public void savePage(PageRecord page) {
+        }
+
+        @Override
+        public Optional<PageRecord> findPage(UUID runId, String urlHash) {
+            return Optional.empty();
+        }
+
+        @Override
+        public List<PageRecord> findPagesByRunAndUrl(UUID runId, String url) {
+            return List.of();
+        }
+
+        @Override
+        public void saveClaim(ClaimRecord claim) {
+        }
+
+        @Override
+        public void saveTraceEvent(TraceEventRecord event) {
+        }
+
+        @Override
+        public List<TraceEventRecord> findTraceEvents(UUID runId) {
+            return List.of();
+        }
+    }
+}

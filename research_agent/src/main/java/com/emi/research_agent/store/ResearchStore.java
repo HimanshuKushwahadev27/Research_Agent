@@ -17,7 +17,11 @@ public interface ResearchStore {
 
     Optional<RunRecord> findRun(UUID runId);
 
+    List<RunRecord> findRunsByStates(List<RunState> states);
+
     boolean updateRunState(UUID runId, RunState state, Instant updatedAt);
+
+    boolean updateRunOutcome(UUID runId, Brief.Status status, RunState state, Instant updatedAt);
 
     void saveStep(StepRecord step);
 
@@ -33,14 +37,27 @@ public interface ResearchStore {
 
     void saveTraceEvent(TraceEventRecord event);
 
+    List<TraceEventRecord> findTraceEvents(UUID runId);
+
     record RunRecord(
             UUID id,
             String companyInputJson,
+            String runRequestJson,
             Brief.Status status,
             RunState state,
             Instant createdAt,
             Instant updatedAt
     ) {
+        public RunRecord(
+                UUID id,
+                String companyInputJson,
+                Brief.Status status,
+                RunState state,
+                Instant createdAt,
+                Instant updatedAt
+        ) {
+            this(id, companyInputJson, "{}", status, state, createdAt, updatedAt);
+        }
     }
 
     record StepRecord(

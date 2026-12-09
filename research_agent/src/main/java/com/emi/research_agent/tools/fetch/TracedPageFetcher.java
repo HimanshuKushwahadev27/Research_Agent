@@ -1,5 +1,8 @@
 package com.emi.research_agent.tools.fetch;
 
+import com.emi.research_agent.budget.BudgetManager;
+import com.emi.research_agent.budget.RunBudgetLimitException;
+import com.emi.research_agent.orchestrator.RunCancellationRegistry;
 import com.emi.research_agent.safety.FetchUrlGuard;
 import com.emi.research_agent.store.ResearchStore;
 import com.emi.research_agent.trace.ToolCallRecorder;
@@ -26,9 +29,12 @@ public class TracedPageFetcher implements PageFetcher {
     private final ResearchStore researchStore;
     private final ToolCallRecorder recorder;
     private final Clock clock;
+    private final BudgetManager budgetManager;
+    private final RunCancellationRegistry cancellationRegistry;
 
     @Override
     public PageFetchResult fetch(PageFetchRequest request) {
+        cancellationRegistry.check(request.runId());
         try {
             urlGuard.validate(request.uri());
         } catch (FetchUrlGuard.UnsafeUrlException exception) {
@@ -52,8 +58,16 @@ public class TracedPageFetcher implements PageFetcher {
                             page.pageText())));
         }
 
-        var result = recorder.record(
-                request.runId(), "page-fetch", request, () -> delegate.fetch(request));
+        PageFetchResult result;
+        try {
+            result = recorder.record(request.runId(), "page-fetch", request, () -> {
+                cancellationRegistry.check(request.runId());
+                budgetManager.checkBeforeCall(request.runId(), "page-fetch", null, 0, 0);
+                return delegate.fetch(request);
+            });
+        } catch (RunBudgetLimitException exception) {
+            return PageFetchResult.failure(PageFetchResult.Status.BUDGET_LIMIT, exception.getMessage());
+        }
         if (result.status() == PageFetchResult.Status.OK) {
             var fetched = result.page();
             researchStore.savePage(new ResearchStore.PageRecord(

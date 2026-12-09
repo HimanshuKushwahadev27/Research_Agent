@@ -2,6 +2,8 @@ package com.emi.research_agent.tools.config;
 
 import com.emi.research_agent.budget.BudgetManager;
 import com.emi.research_agent.budget.InMemoryBudgetManager;
+import com.emi.research_agent.budget.RunBudgetProperties;
+import com.emi.research_agent.orchestrator.RunCancellationRegistry;
 import com.emi.research_agent.safety.FetchUrlGuard;
 import com.emi.research_agent.store.ResearchStore;
 import com.emi.research_agent.trace.ToolCallRecorder;
@@ -13,6 +15,7 @@ import com.emi.research_agent.tools.fetch.TracedPageFetcher;
 import com.emi.research_agent.tools.llm.GeminiLlmClient;
 import com.emi.research_agent.tools.llm.GroqLlmClient;
 import com.emi.research_agent.tools.llm.LlmClient;
+import com.emi.research_agent.tools.llm.ProviderCircuitBreaker;
 import com.emi.research_agent.tools.llm.TracedLlmClient;
 import com.emi.research_agent.tools.search.SearchClient;
 import com.emi.research_agent.tools.search.TavilySearchClient;
@@ -42,8 +45,12 @@ public class ToolClientConfiguration {
     }
 
     @Bean
-    BudgetManager budgetManager(ToolClientProperties properties, Clock clock) {
-        return new InMemoryBudgetManager(properties, clock);
+    BudgetManager budgetManager(
+            ToolClientProperties properties,
+            Clock clock,
+            RunBudgetProperties budgetProperties
+    ) {
+        return new InMemoryBudgetManager(properties, clock, budgetProperties);
     }
 
     @Bean
@@ -53,14 +60,23 @@ public class ToolClientConfiguration {
             ObjectMapper objectMapper,
             ToolClientProperties properties,
             ToolCallRecorder recorder,
-            BudgetManager budgetManager
+            BudgetManager budgetManager,
+            RunCancellationRegistry cancellationRegistry,
+            ProviderCircuitBreaker circuitBreaker,
+            ResearchStore researchStore,
+            Clock clock
     ) {
         return new TracedLlmClient(
                 "gemini",
                 new GeminiLlmClient(toolHttpClient, objectMapper, properties.gemini()),
                 recorder,
                 budgetManager,
-                properties.retry());
+                properties.retry(),
+                cancellationRegistry,
+                circuitBreaker,
+                researchStore,
+                objectMapper,
+                clock);
     }
 
     @Bean
@@ -70,14 +86,23 @@ public class ToolClientConfiguration {
             ObjectMapper objectMapper,
             ToolClientProperties properties,
             ToolCallRecorder recorder,
-            BudgetManager budgetManager
+            BudgetManager budgetManager,
+            RunCancellationRegistry cancellationRegistry,
+            ProviderCircuitBreaker circuitBreaker,
+            ResearchStore researchStore,
+            Clock clock
     ) {
         return new TracedLlmClient(
                 "groq",
                 new GroqLlmClient(toolHttpClient, objectMapper, properties.groq()),
                 recorder,
                 budgetManager,
-                properties.retry());
+                properties.retry(),
+                cancellationRegistry,
+                circuitBreaker,
+                researchStore,
+                objectMapper,
+                clock);
     }
 
     @Bean
@@ -85,10 +110,20 @@ public class ToolClientConfiguration {
             HttpClient toolHttpClient,
             ObjectMapper objectMapper,
             ToolClientProperties properties,
-            ToolCallRecorder recorder
+            ToolCallRecorder recorder,
+            BudgetManager budgetManager,
+            RunCancellationRegistry cancellationRegistry,
+            ResearchStore researchStore,
+            Clock clock
     ) {
         return new TracedSearchClient(
-                new TavilySearchClient(toolHttpClient, objectMapper, properties.tavily()), recorder);
+                new TavilySearchClient(toolHttpClient, objectMapper, properties.tavily()),
+                recorder,
+                budgetManager,
+                cancellationRegistry,
+                researchStore,
+                objectMapper,
+                clock);
     }
 
     @Bean
@@ -98,13 +133,17 @@ public class ToolClientConfiguration {
             Clock clock,
             ToolClientProperties properties,
             ResearchStore researchStore,
-            ToolCallRecorder recorder
+            ToolCallRecorder recorder,
+            BudgetManager budgetManager,
+            RunCancellationRegistry cancellationRegistry
     ) {
         return new TracedPageFetcher(
                 new HttpPageFetcher(toolHttpClient, urlGuard, clock, properties.fetch()),
                 urlGuard,
                 researchStore,
                 recorder,
-                clock);
+                clock,
+                budgetManager,
+                cancellationRegistry);
     }
 }

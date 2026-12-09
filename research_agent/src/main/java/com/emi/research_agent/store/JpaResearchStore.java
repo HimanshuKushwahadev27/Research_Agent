@@ -45,10 +45,30 @@ public class JpaResearchStore implements ResearchStore {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public List<RunRecord> findRunsByStates(List<RunState> states) {
+        return runRepository.findAllByStateIn(states).stream()
+                .map(RunEntity::toRecord)
+                .toList();
+    }
+
+    @Override
     public boolean updateRunState(UUID runId, RunState state, Instant updatedAt) {
         return runRepository.findById(runId)
                 .map(run -> {
                     run.updateState(state, updatedAt);
+                    runRepository.save(run);
+                    return true;
+                })
+                .orElse(false);
+    }
+
+    @Override
+    public boolean updateRunOutcome(UUID runId, com.emi.research_agent.assemble.Brief.Status status,
+            RunState state, Instant updatedAt) {
+        return runRepository.findById(runId)
+                .map(run -> {
+                    run.updateOutcome(status, state, updatedAt);
                     runRepository.save(run);
                     return true;
                 })
@@ -97,5 +117,13 @@ public class JpaResearchStore implements ResearchStore {
     public void saveTraceEvent(TraceEventRecord event) {
         var run = runRepository.getReferenceById(event.runId());
         traceEventRepository.save(new TraceEventEntity(event, run));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<TraceEventRecord> findTraceEvents(UUID runId) {
+        return traceEventRepository.findAllByRun_IdOrderByCreatedAtAsc(runId).stream()
+                .map(TraceEventEntity::toRecord)
+                .toList();
     }
 }

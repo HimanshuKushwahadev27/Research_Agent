@@ -13,6 +13,7 @@ import org.springframework.context.annotation.Import;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,6 +49,7 @@ class JpaResearchStoreTest {
         var initial = new ResearchStore.RunRecord(
                 runId,
                 "{\"name\":\"Example\"}",
+                "{\"companyInput\":{\"name\":\"Example\"},\"limits\":{\"maxTokens\":100}}",
                 Brief.Status.PARTIAL,
                 RunState.CREATED,
                 createdAt,
@@ -63,10 +65,23 @@ class JpaResearchStoreTest {
                 .contains(new ResearchStore.RunRecord(
                         runId,
                         "{\"name\":\"Example\"}",
+                        "{\"companyInput\":{\"name\":\"Example\"},\"limits\":{\"maxTokens\":100}}",
                         Brief.Status.PARTIAL,
                         RunState.RESEARCHING,
                         createdAt,
                         createdAt.plusSeconds(5)));
+        assertThat(researchStore.findRunsByStates(List.of(RunState.RESEARCHING)))
+                .contains(new ResearchStore.RunRecord(
+                        runId,
+                        "{\"name\":\"Example\"}",
+                        "{\"companyInput\":{\"name\":\"Example\"},\"limits\":{\"maxTokens\":100}}",
+                        Brief.Status.PARTIAL,
+                        RunState.RESEARCHING,
+                        createdAt,
+                        createdAt.plusSeconds(5)));
+        assertThat(researchStore.updateRunOutcome(
+                runId, Brief.Status.COMPLETE, RunState.COMPLETED, createdAt.plusSeconds(8))).isTrue();
+        assertThat(researchStore.findRun(runId).orElseThrow().status()).isEqualTo(Brief.Status.COMPLETE);
         assertThat(researchStore.updateRunState(
                 UUID.randomUUID(),
                 RunState.COMPLETED,
@@ -94,8 +109,9 @@ class JpaResearchStoreTest {
                 LocalDate.parse("2026-12-01"), now));
         researchStore.saveClaim(new ResearchStore.ClaimRecord(
                 UUID.randomUUID(), runId, "overview", "{\"id\":\"claim-1\"}", now));
-        researchStore.saveTraceEvent(new ResearchStore.TraceEventRecord(
-                UUID.randomUUID(), runId, "LLM_CALL", "gemini", "{}", "{}", 10, 5, 120, "SUCCESS", null, now));
+        var traceEvent = new ResearchStore.TraceEventRecord(
+                UUID.randomUUID(), runId, "LLM_CALL", "gemini", "{}", "{}", 10, 5, 120, "SUCCESS", null, now);
+        researchStore.saveTraceEvent(traceEvent);
 
         assertThat(stepRepository.count()).isEqualTo(1);
         assertThat(researchStore.findStep(runId, "identify-abc")).contains(step);
@@ -106,6 +122,7 @@ class JpaResearchStoreTest {
                         "https://example.com", "Example", "Page text", LocalDate.parse("2026-12-01"), now));
         assertThat(claimRepository.count()).isEqualTo(1);
         assertThat(traceEventRepository.count()).isEqualTo(1);
+        assertThat(researchStore.findTraceEvents(runId)).containsExactly(traceEvent);
     }
 
     @Test

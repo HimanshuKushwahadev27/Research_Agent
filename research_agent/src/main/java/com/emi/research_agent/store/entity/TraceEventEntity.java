@@ -70,4 +70,20 @@ public class TraceEventEntity {
         this.error = event.error();
         this.createdAt = event.createdAt();
     }
+
+    public ResearchStore.TraceEventRecord toRecord() {
+        return new ResearchStore.TraceEventRecord(
+                id,
+                run.getId(),
+                eventType,
+                tool,
+                inputJson,
+                outputJson,
+                inputTokens,
+                outputTokens,
+                latencyMs,
+                status,
+                error,
+                createdAt);
+    }
 }
