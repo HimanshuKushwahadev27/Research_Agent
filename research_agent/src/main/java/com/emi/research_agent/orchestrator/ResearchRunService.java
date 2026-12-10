@@ -14,13 +14,17 @@ import com.emi.research_agent.identify.CompanyIdentificationService;
 import com.emi.research_agent.research.ResearchLoopRequest;
 import com.emi.research_agent.research.ResearchLoopResult;
 import com.emi.research_agent.research.ResearchLoopService;
+import com.emi.research_agent.research.ResearchProgressEvent;
+import com.emi.research_agent.research.ResearchProgressPublisher;
 import com.emi.research_agent.store.ResearchStore;
+import com.emi.research_agent.trace.SecretRedactor;
 import com.emi.research_agent.tools.common.Clock;
 import com.emi.research_agent.verify.ClaimVerificationService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -31,6 +35,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -41,6 +46,7 @@ import java.util.function.Supplier;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ResearchRunService {
     private static final String IDENTIFICATION_STEP = "RUN_IDENTIFICATION";
     private static final String RESEARCH_STEP = "RUN_RESEARCH";
@@ -59,57 +65,229 @@ public class ResearchRunService {
     private final RunCancellationRegistry cancellationRegistry;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final ResearchProgressPublisher progressPublisher;
+    private final SecretRedactor secretRedactor;
 
     public ResearchRunResult start(ResearchRunRequest request) {
+        ResearchStore.RunRecord run = create(request);
+        return execute(run.id(), withDefaults(request));
+    }
+
+    private CompanyIdentificationResult resolveNonInteractive(
+            ResearchRunRequest request,
+            CompanyIdentificationResult identity
+    ) {
+        if (!request.nonInteractive()
+                || identity.status() != CompanyIdentificationResult.Status.NEEDS_CLARIFICATION
+                || identity.candidates().isEmpty()) {
+            return identity;
+        }
+        CompanyIdentificationResult.Identity selected = identity.candidates().getFirst();
+        String alternatives = identity.candidates().stream()
+                .skip(1)
+                .map(candidate -> candidate.domain() != null && !candidate.domain().isBlank()
+                        ? candidate.canonicalName() + " (" + candidate.domain() + ")"
+                        : candidate.canonicalName())
+                .collect(java.util.stream.Collectors.joining(", "));
+        String reason = "Selected the highest-ranked candidate in non-interactive mode: "
+                + selected.canonicalName()
+                + (alternatives.isBlank() ? "." : ". Alternatives considered: " + alternatives + ".");
+        var selectedWithAlternatives = new CompanyIdentificationResult.Identity(
+                selected.canonicalName(),
+                selected.domain(),
+                selected.country(),
+                selected.selectionReason() + (alternatives.isBlank()
+                        ? ""
+                        : " Alternatives considered: " + alternatives + "."),
+                selected.evidence());
+        return new CompanyIdentificationResult(
+                CompanyIdentificationResult.Status.RESOLVED,
+                selectedWithAlternatives,
+                List.of(),
+                reason);
+    }
+
+    public ResearchStore.RunRecord create(ResearchRunRequest request) {
         request = withDefaults(request);
         UUID runId = UUID.randomUUID();
         Instant now = clock.instant();
         cancellationRegistry.clear(runId);
         String requestJson = writeJson(request);
-        researchStore.createRun(new ResearchStore.RunRecord(
+        ResearchStore.RunRecord run = new ResearchStore.RunRecord(
                 runId,
                 writeJson(request.companyInput()),
                 requestJson,
                 Brief.Status.PARTIAL,
                 RunState.CREATED,
                 now,
-                now));
-        return execute(runId, request);
+                now,
+                null);
+        researchStore.createRun(run);
+        return run;
+    }
+
+    public void executeCreated(UUID runId) {
+        ResearchStore.RunRecord run = requireRun(runId);
+        if (run.state() == RunState.CANCELLED) {
+            return;
+        }
+        if (run.state() != RunState.CREATED && run.state() != RunState.INTERRUPTED) {
+            throw new RunStateConflictException("The run is not ready to execute");
+        }
+        ResearchRunRequest request = withDefaults(readJson(run.runRequestJson(), ResearchRunRequest.class));
+        cancellationRegistry.clear(runId);
+        try {
+            execute(runId, request);
+        } catch (RuntimeException exception) {
+            log.error("Asynchronous research run {} failed: {}", runId, secretRedactor.redact(exception.getMessage()));
+        }
     }
 
     public ResearchRunResult resume(UUID runId) {
-        ResearchStore.RunRecord run = researchStore.findRun(runId)
-                .orElseThrow(() -> new IllegalArgumentException("Research run does not exist: " + runId));
-        if (run.state() != RunState.INTERRUPTED && run.state() != RunState.PARTIAL
-                && run.state() != RunState.FAILED) {
-            throw new IllegalStateException("Only interrupted, partial, or failed runs can be resumed");
-        }
+        ResearchStore.RunRecord run = requireRun(runId);
+        validateResumable(run);
         ResearchRunRequest request = withDefaults(readJson(run.runRequestJson(), ResearchRunRequest.class));
         cancellationRegistry.clear(runId);
         return execute(runId, request);
     }
 
-    public boolean cancel(UUID runId) {
-        ResearchStore.RunRecord run = researchStore.findRun(runId).orElse(null);
-        if (run == null) {
-            return false;
+    public void prepareResume(UUID runId) {
+        ResearchStore.RunRecord run = requireRun(runId);
+        validateResumable(run);
+        if (!researchStore.updateRunState(runId, RunState.INTERRUPTED, clock.instant())) {
+            throw new RunNotFoundException("Research run does not exist: " + runId);
         }
+        cancellationRegistry.clear(runId);
+    }
+
+    public boolean cancel(UUID runId) {
+        ResearchStore.RunRecord run = requireRun(runId);
         if (run.state() == RunState.COMPLETED || run.state() == RunState.NOT_FOUND
                 || run.state() == RunState.CANCELLED) {
-            throw new IllegalStateException("A terminal run cannot be cancelled");
+            throw new RunStateConflictException("A terminal run cannot be cancelled");
         }
         cancellationRegistry.cancel(runId);
         boolean updated = researchStore.updateRunOutcome(
-                runId, Brief.Status.PARTIAL, RunState.CANCELLED, clock.instant());
+                runId, Brief.Status.PARTIAL, RunState.CANCELLED, clock.instant(), null);
         if (!updated) {
             cancellationRegistry.clear(runId);
+            throw new RunNotFoundException("Research run does not exist: " + runId);
         }
+        publishDone(runId, RunState.CANCELLED);
         return updated;
+    }
+
+    public void clarify(UUID runId, String candidateId) {
+        ResearchStore.RunRecord run = requireRun(runId);
+        if (run.state() != RunState.AWAITING_USER) {
+            throw new RunStateConflictException("Only runs awaiting clarification can be clarified");
+        }
+        ResearchStore.StepRecord step = researchStore.findLatestStepByType(runId, IDENTIFICATION_STEP)
+                .orElseThrow(() -> new RunStateConflictException("The run has no saved clarification candidates"));
+        CompanyIdentificationResult identity = readJson(step.outputJson(), CompanyIdentificationResult.class);
+        if (identity.status() != CompanyIdentificationResult.Status.NEEDS_CLARIFICATION) {
+            throw new RunStateConflictException("The run has no pending clarification");
+        }
+        int selectedIndex = candidateIndex(candidateId, identity.candidates().size());
+        CompanyIdentificationResult.Identity selected = identity.candidates().get(selectedIndex);
+        var resolved = new CompanyIdentificationResult(
+                CompanyIdentificationResult.Status.RESOLVED,
+                selected,
+                List.of(),
+                "Selected by the user: " + selected.canonicalName());
+        researchStore.saveStep(new ResearchStore.StepRecord(
+                step.id(), step.runId(), step.stepKey(), step.stepType(), step.inputHash(),
+                writeJson(resolved), step.status(), step.createdAt(), clock.instant()));
+        if (!researchStore.updateRunOutcome(
+                runId, Brief.Status.PARTIAL, RunState.INTERRUPTED, clock.instant(), null)) {
+            throw new RunNotFoundException("Research run does not exist: " + runId);
+        }
+    }
+
+    public ResearchRunStatus status(UUID runId) {
+        ResearchStore.RunRecord run = requireRun(runId);
+        ResearchRunRequest request = withDefaults(readJson(run.runRequestJson(), ResearchRunRequest.class));
+        CompanyIdentificationResult identity = findStepResult(
+                runId, IDENTIFICATION_STEP, CompanyIdentificationResult.class).orElse(null);
+        BriefAssemblyResult assembly = findStepResult(runId, ASSEMBLY_STEP, BriefAssemblyResult.class).orElse(null);
+        ResearchLoopResult research = findStepResult(runId, RESEARCH_STEP, ResearchLoopResult.class).orElse(null);
+        if (run.state() != RunState.CREATED && !isActive(run.state())) {
+            budgetManager.beginRun(runId, request.limits());
+            budgetManager.restoreCharges(runId, restoredCharges(runId));
+        }
+        List<com.emi.research_agent.plan.ResearchPlan.Question> unanswered = research == null
+                ? List.of()
+                : research.questions().stream()
+                        .filter(question -> question.status()
+                                != com.emi.research_agent.plan.ResearchPlan.Status.ANSWERED)
+                        .toList();
+        String reason = run.error() != null ? run.error()
+                : assembly != null ? assembly.explanation()
+                : identity != null ? identity.explanation() : null;
+        return new ResearchRunStatus(
+                run,
+                request.companyInput(),
+                request.limits(),
+                identity,
+                assembly,
+                runUsage(runId, run.createdAt()),
+                unanswered,
+                reason);
+    }
+
+    public List<ResearchRunStatus> recentStatuses(int limit) {
+        return researchStore.findRecentRuns(limit).stream().map(run -> status(run.id())).toList();
+    }
+
+    public Optional<BriefAssemblyResult> brief(UUID runId) {
+        requireRun(runId);
+        return findStepResult(runId, ASSEMBLY_STEP, BriefAssemblyResult.class)
+                .filter(assembly -> assembly.brief() != null);
+    }
+
+    private ResearchStore.RunRecord requireRun(UUID runId) {
+        return researchStore.findRun(runId)
+                .orElseThrow(() -> new RunNotFoundException("Research run does not exist: " + runId));
+    }
+
+    private void validateResumable(ResearchStore.RunRecord run) {
+        if (run.state() != RunState.INTERRUPTED && run.state() != RunState.PARTIAL
+                && run.state() != RunState.FAILED) {
+            throw new RunStateConflictException("Only interrupted, partial, or failed runs can be resumed");
+        }
+    }
+
+    private int candidateIndex(String candidateId, int candidateCount) {
+        if (candidateId == null || !candidateId.startsWith("candidate-")) {
+            throw new InvalidRunInputException("chosen candidate id is invalid");
+        }
+        try {
+            int index = Integer.parseInt(candidateId.substring("candidate-".length())) - 1;
+            if (index < 0 || index >= candidateCount) {
+                throw new InvalidRunInputException("chosen candidate id is invalid");
+            }
+            return index;
+        } catch (NumberFormatException exception) {
+            throw new InvalidRunInputException("chosen candidate id is invalid", exception);
+        }
+    }
+
+    private boolean isActive(RunState state) {
+        return switch (state) {
+            case IDENTIFYING, PLANNING, RESEARCHING, VERIFYING, ASSEMBLING -> true;
+            default -> false;
+        };
+    }
+
+    private <T> Optional<T> findStepResult(UUID runId, String stepType, Class<T> resultType) {
+        return researchStore.findLatestStepByType(runId, stepType)
+                .map(step -> readJson(step.outputJson(), resultType));
     }
 
     private ResearchRunRequest withDefaults(ResearchRunRequest request) {
         return request.limits() == null
-                ? new ResearchRunRequest(request.companyInput(), budgetProperties.defaultLimits())
+                ? new ResearchRunRequest(request.companyInput(), budgetProperties.defaultLimits(),
+                        request.nonInteractive())
                 : request;
     }
 
@@ -132,13 +310,20 @@ public class ResearchRunService {
             CompanyIdentificationResult identity = stage(
                     runId, IDENTIFICATION_STEP, RunState.IDENTIFYING, request,
                     CompanyIdentificationResult.class,
-                    () -> identificationService.identify(runId, request.companyInput()));
+                    () -> resolveNonInteractive(
+                            request,
+                            identificationService.identify(runId, request.companyInput())));
             if (identity.status() != CompanyIdentificationResult.Status.RESOLVED) {
                 BriefAssemblyResult unresolved = new BriefAssemblyResult(
                         unresolvedStatus(identity.status()), null, null, null, identity.explanation());
-                RunState terminal = identity.status() == CompanyIdentificationResult.Status.NOT_FOUND
-                        ? RunState.NOT_FOUND : RunState.PARTIAL;
-                finish(runId, briefStatus(unresolved.status()), terminal);
+                RunState terminal = switch (identity.status()) {
+                    case NOT_FOUND -> RunState.NOT_FOUND;
+                    case NEEDS_CLARIFICATION -> RunState.AWAITING_USER;
+                    case UNAVAILABLE -> RunState.PARTIAL;
+                    case RESOLVED -> throw new IllegalStateException("resolved identity is not unresolved");
+                };
+                finish(runId, briefStatus(unresolved.status()), terminal, identity.explanation());
+                publishDone(runId, terminal);
                 return result(runId, terminal, unresolved, runStartedAt, identity.explanation(), null);
             }
 
@@ -182,17 +367,29 @@ public class ResearchRunService {
                     ? RunState.COMPLETED
                     : assembly.status() == BriefAssemblyResult.Status.NOT_FOUND
                             ? RunState.NOT_FOUND : RunState.PARTIAL;
-            finish(runId, briefStatus(assembly.status()), terminal);
+            finish(runId, briefStatus(assembly.status()), terminal, null);
+            publishDone(runId, terminal);
             return result(runId, terminal, assembly, runStartedAt, assembly.explanation(), completedResearch);
         } catch (RunCancellationRegistry.RunCancelledException exception) {
             BriefAssemblyResult cancelled = new BriefAssemblyResult(
                     BriefAssemblyResult.Status.UNAVAILABLE, null, null, null, exception.getMessage());
-            finish(runId, Brief.Status.PARTIAL, RunState.CANCELLED);
+            finish(runId, Brief.Status.PARTIAL, RunState.CANCELLED, exception.getMessage());
             return result(runId, RunState.CANCELLED, cancelled, runStartedAt, exception.getMessage(), research);
         } catch (RuntimeException exception) {
-            finish(runId, Brief.Status.PARTIAL, RunState.FAILED);
+            finish(runId, Brief.Status.PARTIAL, RunState.FAILED, "Run failed due to an internal error.");
+            publishDone(runId, RunState.FAILED);
             throw exception;
         }
+    }
+
+    private void publishDone(UUID runId, RunState state) {
+        progressPublisher.publish(new ResearchProgressEvent(
+                runId,
+                "RUN_DONE",
+                0,
+                null,
+                "Run finished with status " + state.name() + ".",
+                clock.instant()));
     }
 
     /**
@@ -313,8 +510,8 @@ public class ResearchRunService {
         }
     }
 
-    private void finish(UUID runId, Brief.Status status, RunState state) {
-        if (!researchStore.updateRunOutcome(runId, status, state, clock.instant())) {
+    private void finish(UUID runId, Brief.Status status, RunState state, String error) {
+        if (!researchStore.updateRunOutcome(runId, status, state, clock.instant(), error)) {
             throw new IllegalStateException("Could not finish run: " + runId);
         }
     }

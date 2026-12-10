@@ -5,9 +5,9 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: ${DB_URL:jdbc:h2:file:~/company-research-agent}
-    username: ${DB_USERNAME:sa}
-    password: ${DB_PASSWORD:}
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
   flyway:
     enabled: true
   jpa:
@@ -16,6 +16,12 @@ spring:
       ddl-auto: validate
 
 research:
+  eval:
+    dataset-path: ${EVAL_DATASET_PATH:classpath:eval/companies.json}
+    output-dir: ${EVAL_OUTPUT_DIR:eval-results}
+    include-holdout: ${EVAL_INCLUDE_HOLDOUT:true}
+    independent-judge-enabled: ${EVAL_INDEPENDENT_JUDGE:true}
+    exit-on-complete: true
   budget:
     verification-assembly-reserve: 0.20
     default-max-tokens: 120000

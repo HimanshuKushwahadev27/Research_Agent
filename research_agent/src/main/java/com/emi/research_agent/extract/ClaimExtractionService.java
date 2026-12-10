@@ -78,7 +78,8 @@ public class ClaimExtractionService {
 
             ClaimExtractor.Extraction extraction;
             try {
-                extraction = claimExtractor.extract(runId, note.text(), note.evidenceQuote());
+                extraction = claimExtractor.extract(
+                        runId, note.sourceUrl(), note.text(), note.evidenceQuote());
             } catch (LlmClient.ProviderException exception) {
                 modelFailures++;
                 continue;

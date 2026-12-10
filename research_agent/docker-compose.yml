@@ -1,0 +1,14 @@
+services:
+  research-agent:
+    build: .
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      DB_URL: jdbc:h2:file:/app/data/company-research-agent
+    volumes:
+      - research-data:/app/data
+
+volumes:
+  research-data:

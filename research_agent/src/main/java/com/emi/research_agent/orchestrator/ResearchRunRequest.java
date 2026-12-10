@@ -4,7 +4,11 @@ import com.emi.research_agent.assemble.Brief;
 
 import java.util.Objects;
 
-public record ResearchRunRequest(Brief.CompanyInput companyInput, Brief.Limits limits) {
+public record ResearchRunRequest(Brief.CompanyInput companyInput, Brief.Limits limits, boolean nonInteractive) {
+    public ResearchRunRequest(Brief.CompanyInput companyInput, Brief.Limits limits) {
+        this(companyInput, limits, false);
+    }
+
     public ResearchRunRequest {
         Objects.requireNonNull(companyInput, "companyInput");
         if (companyInput.name() == null || companyInput.name().isBlank()) {

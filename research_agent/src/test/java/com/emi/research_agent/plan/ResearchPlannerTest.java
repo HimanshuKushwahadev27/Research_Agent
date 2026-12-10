@@ -3,6 +3,7 @@ package com.emi.research_agent.plan;
 import com.emi.research_agent.assemble.Brief;
 import com.emi.research_agent.identify.CompanyIdentificationResult;
 import com.emi.research_agent.research.ResearchLoopProperties;
+import com.emi.research_agent.safety.WebContentPrompt;
 import com.emi.research_agent.store.ResearchStore;
 import com.emi.research_agent.tools.config.ToolClientProperties;
 import com.emi.research_agent.tools.dto.response.LlmResponse;
@@ -78,6 +79,26 @@ class ResearchPlannerTest {
                                 .plan(UUID.randomUUID(), identity(), 1, List.of(), List.of()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("cover all brief sections");
+    }
+
+    @Test
+    void wrapsExistingWebFindingsWithTheirSourceUrlAndSharedSystemRule() {
+        UUID runId = UUID.randomUUID();
+        var client = mock(LlmClient.class);
+        when(client.generateJson(any())).thenReturn(new LlmResponse(PLAN_JSON, "gemini-test", 25, 30));
+        var finding = new ResearchPlanner.Finding("https://acme.example/about", "Acme makes sensors.");
+
+        planner(client, mock(ResearchStore.class))
+                .plan(runId, identity(), 2, List.of(), List.of(finding));
+
+        var request = org.mockito.ArgumentCaptor.forClass(
+                com.emi.research_agent.tools.dto.request.LlmRequest.class);
+        verify(client).generateJson(request.capture());
+        assertThat(request.getValue().systemPrompt()).contains(WebContentPrompt.SYSTEM_RULE);
+        assertThat(request.getValue().userPrompt())
+                .contains("<document url=\"https://acme.example/about\">")
+                .contains("Acme makes sensors.")
+                .contains("</document>");
     }
 
     private ResearchPlanner planner(LlmClient client, ResearchStore store) {

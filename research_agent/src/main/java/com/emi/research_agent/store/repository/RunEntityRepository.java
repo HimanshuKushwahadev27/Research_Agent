@@ -12,4 +12,6 @@ import java.util.UUID;
  */
 public interface RunEntityRepository extends JpaRepository<RunEntity, UUID> {
     List<RunEntity> findAllByStateIn(List<RunState> states);
+
+    List<RunEntity> findAllByOrderByCreatedAtDesc(org.springframework.data.domain.Pageable pageable);
 }

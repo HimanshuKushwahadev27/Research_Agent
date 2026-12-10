@@ -2,6 +2,7 @@ package com.emi.research_agent.identify;
 
 import com.emi.research_agent.assemble.Brief;
 import com.emi.research_agent.store.ResearchStore;
+import com.emi.research_agent.safety.WebContentPrompt;
 import com.emi.research_agent.tools.chunking.PageChunker;
 import com.emi.research_agent.tools.dto.request.LlmRequest;
 import com.emi.research_agent.tools.dto.response.LlmResponse;
@@ -79,6 +80,13 @@ class CompanyIdentificationServiceTest {
         assertThat(result.resolvedEntity().canonicalName()).isEqualTo("Acme Incorporated");
         assertThat(result.resolvedEntity().evidence()).containsExactly(
                 new CompanyIdentificationResult.Evidence(url, pageText, 0, pageText.length()));
+        var request = org.mockito.ArgumentCaptor.forClass(LlmRequest.class);
+        verify(geminiClient).generateJson(request.capture());
+        assertThat(request.getValue().systemPrompt()).contains(WebContentPrompt.SYSTEM_RULE);
+        assertThat(request.getValue().userPrompt())
+                .contains("<document url=\"" + url + "\">")
+                .contains(pageText)
+                .contains("</document>");
         verify(researchStore).saveTraceEvent(any(ResearchStore.TraceEventRecord.class));
         verify(researchStore).saveStep(any(ResearchStore.StepRecord.class));
     }

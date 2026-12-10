@@ -14,6 +14,7 @@ import com.emi.research_agent.store.repository.TraceEventEntityRepository;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,6 +47,14 @@ public class JpaResearchStore implements ResearchStore {
 
     @Override
     @Transactional(readOnly = true)
+    public List<RunRecord> findRecentRuns(int limit) {
+        return runRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, limit)).stream()
+                .map(RunEntity::toRecord)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<RunRecord> findRunsByStates(List<RunState> states) {
         return runRepository.findAllByStateIn(states).stream()
                 .map(RunEntity::toRecord)
@@ -64,11 +73,26 @@ public class JpaResearchStore implements ResearchStore {
     }
 
     @Override
-    public boolean updateRunOutcome(UUID runId, com.emi.research_agent.assemble.Brief.Status status,
-            RunState state, Instant updatedAt) {
+    public boolean updateRunOutcome(
+            UUID runId,
+            com.emi.research_agent.assemble.Brief.Status status,
+            RunState state,
+            Instant updatedAt
+    ) {
+        return updateRunOutcome(runId, status, state, updatedAt, null);
+    }
+
+    @Override
+    public boolean updateRunOutcome(
+            UUID runId,
+            com.emi.research_agent.assemble.Brief.Status status,
+            RunState state,
+            Instant updatedAt,
+            String error
+    ) {
         return runRepository.findById(runId)
                 .map(run -> {
-                    run.updateOutcome(status, state, updatedAt);
+                    run.updateOutcome(status, state, updatedAt, error);
                     runRepository.save(run);
                     return true;
                 })
@@ -85,6 +109,14 @@ public class JpaResearchStore implements ResearchStore {
     @Transactional(readOnly = true)
     public Optional<StepRecord> findStep(UUID runId, String stepKey) {
         return stepRepository.findByRun_IdAndStepKey(runId, stepKey).map(StepEntity::toRecord);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<StepRecord> findLatestStepByType(UUID runId, String stepType) {
+        return stepRepository.findAllByRun_IdAndStepTypeOrderByUpdatedAtDesc(runId, stepType).stream()
+                .findFirst()
+                .map(StepEntity::toRecord);
     }
 
     @Override

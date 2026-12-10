@@ -162,4 +162,44 @@ class JpaResearchStoreTest {
                 .containsExactly(secondPage, firstPage);
         assertThat(researchStore.findPagesByRunAndUrl(UUID.randomUUID(), finalUrl)).isEmpty();
     }
+
+    @Test
+    void listsRunsNewestFirstAndPersistsOutcomeError() {
+        var firstId = UUID.randomUUID();
+        var secondId = UUID.randomUUID();
+        var now = Instant.parse("2026-12-10T09:00:00Z");
+        researchStore.createRun(new ResearchStore.RunRecord(
+                firstId, "{}", "{}", Brief.Status.PARTIAL, RunState.CREATED, now, now));
+        researchStore.createRun(new ResearchStore.RunRecord(
+                secondId, "{}", "{}", Brief.Status.PARTIAL, RunState.CREATED, now.plusSeconds(5), now.plusSeconds(5)));
+
+        assertThat(researchStore.findRecentRuns(1)).extracting(ResearchStore.RunRecord::id)
+                .containsExactly(secondId);
+        assertThat(researchStore.updateRunOutcome(
+                secondId,
+                Brief.Status.PARTIAL,
+                RunState.FAILED,
+                now.plusSeconds(10),
+                "Run failed due to an internal error.")).isTrue();
+        assertThat(researchStore.findRun(secondId).orElseThrow().error())
+                .isEqualTo("Run failed due to an internal error.");
+    }
+
+    @Test
+    void findsTheMostRecentlyUpdatedCheckpointByType() {
+        var runId = UUID.randomUUID();
+        var now = Instant.parse("2026-12-10T09:00:00Z");
+        researchStore.createRun(new ResearchStore.RunRecord(
+                runId, "{}", Brief.Status.PARTIAL, RunState.CREATED, now, now));
+        researchStore.saveStep(new ResearchStore.StepRecord(
+                UUID.randomUUID(), runId, "identity-old", "RUN_IDENTIFICATION", "old",
+                "{\"status\":\"old\"}", "COMPLETED", now, now));
+        var newest = new ResearchStore.StepRecord(
+                UUID.randomUUID(), runId, "identity-new", "RUN_IDENTIFICATION", "new",
+                "{\"status\":\"new\"}", "COMPLETED", now.plusSeconds(1), now.plusSeconds(1));
+        researchStore.saveStep(newest);
+
+        assertThat(researchStore.findLatestStepByType(runId, "RUN_IDENTIFICATION"))
+                .contains(newest);
+    }
 }

@@ -78,8 +78,18 @@ and assembly. Set current model prices in the existing
 `research.tools.pricing.models` configuration to make cost estimates useful. Usage reports
 include input/output tokens by model, estimated cost, elapsed time, searches, and page results.
 
-Active runs are marked `INTERRUPTED` at startup. The lifecycle endpoints are
-`POST /api/runs/{runId}/resume` and `POST /api/runs/{runId}/cancel`; cancellation is cooperative
-at run and tool boundaries. The run-creation HTTP endpoint remains part of the later API phase.
+Active runs are marked `INTERRUPTED` at startup. `POST /api/runs` returns `202 Accepted` and
+executes on virtual threads. Use `GET /api/runs/{runId}` for status, `GET /api/runs` for recent
+runs, and the `/brief.md` or `/brief.json` endpoints to read the stored verified brief.
+Runs awaiting identity selection can be resumed with `POST /api/runs/{runId}/clarify`.
+`POST /api/runs/{runId}/resume` and `/cancel` handle lifecycle changes. Progress is available
+over server-sent events at `/api/runs/{runId}/events`; redacted trace JSON is at
+`/api/runs/{runId}/trace`. OpenAPI UI is available at `/swagger-ui.html`.
+
+The static research form and trace viewer are served from `/` and `/trace.html`. For Docker,
+copy `.env.example` to `.env`, add provider API keys, and run `docker compose up --build`.
+The Compose service stores H2 data in the persistent `research-data` volume. Secrets are read
+from `.env` and excluded from the build context.
+
 Provider retries/backoff remain enabled, and a configurable circuit breaker protects LLM
 providers; an optional fallback model is not configured.

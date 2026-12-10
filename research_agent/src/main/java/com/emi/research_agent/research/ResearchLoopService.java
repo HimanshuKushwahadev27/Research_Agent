@@ -106,7 +106,9 @@ public class ResearchLoopService {
                         .filter(state -> state.status != ResearchPlan.Status.ANSWERED)
                         .map(QuestionState::questionWithCurrentStatus)
                         .toList();
-                var findings = notes.stream().map(ResearchLoopResult.ResearchNote::text).toList();
+                var findings = notes.stream()
+                        .map(note -> new ResearchPlanner.Finding(note.sourceUrl(), note.text()))
+                        .toList();
                 ResearchPlan plan;
                 try {
                     plan = planner.plan(runId, request.resolvedEntity(), round, unresolved, findings);

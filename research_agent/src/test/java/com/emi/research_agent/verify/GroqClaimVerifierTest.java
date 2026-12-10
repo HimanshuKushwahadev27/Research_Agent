@@ -1,6 +1,7 @@
 package com.emi.research_agent.verify;
 
 import com.emi.research_agent.tools.config.ToolClientProperties;
+import com.emi.research_agent.safety.WebContentPrompt;
 import com.emi.research_agent.tools.dto.request.LlmRequest;
 import com.emi.research_agent.tools.dto.response.LlmResponse;
 import com.emi.research_agent.tools.llm.LlmClient;
@@ -56,7 +57,10 @@ class GroqClaimVerifierTest {
         verify(client).generateJson(requestCaptor.capture());
         LlmRequest request = requestCaptor.getValue();
         assertThat(request.temperature()).isZero();
-        assertThat(request.userPrompt()).contains("https://acme.example/products");
+        assertThat(request.systemPrompt()).contains(WebContentPrompt.SYSTEM_RULE);
+        assertThat(request.userPrompt())
+                .contains("<document url=\\\"https://acme.example/products\\\">")
+                .contains("</document>");
         assertThat(request.userPrompt()).contains("Acme manufactures sensors.");
         assertThat(request.userPrompt()).doesNotContain("generator reasoning");
         assertThat(request.jsonSchema().path("required").toString())

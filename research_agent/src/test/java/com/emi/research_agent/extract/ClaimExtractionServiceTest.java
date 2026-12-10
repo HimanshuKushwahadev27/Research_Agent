@@ -46,7 +46,7 @@ class ClaimExtractionServiceTest {
         when(store.findPagesByRunAndUrl(runId, page.url())).thenReturn(List.of(page));
 
         var extractor = mock(ClaimExtractor.class);
-        when(extractor.extract(runId, "Acme makes industrial sensors.", EVIDENCE))
+        when(extractor.extract(runId, page.url(), "Acme makes industrial sensors.", EVIDENCE))
                 .thenReturn(new ClaimExtractor.Extraction(List.of(
                         new ClaimExtractor.DraftClaim(
                                 "Acme manufactures industrial sensors.", EVIDENCE),
@@ -76,7 +76,7 @@ class ClaimExtractionServiceTest {
         var resumed = service.extract(runId, research);
 
         assertThat(resumed).isEqualTo(result);
-        verify(extractor, times(1)).extract(any(), anyString(), anyString());
+        verify(extractor, times(1)).extract(any(), anyString(), anyString(), anyString());
         verify(store, times(1)).saveClaim(any(ResearchStore.ClaimRecord.class));
     }
 
@@ -115,7 +115,7 @@ class ClaimExtractionServiceTest {
         var page = storedPage(runId);
         when(store.findPagesByRunAndUrl(runId, page.url())).thenReturn(List.of(page));
         var extractor = mock(ClaimExtractor.class);
-        when(extractor.extract(any(), anyString(), anyString()))
+        when(extractor.extract(any(), anyString(), anyString(), anyString()))
                 .thenThrow(new LlmClient.ProviderException("provider unavailable", true));
 
         var result = service(extractor, store).extract(runId, researchResult());

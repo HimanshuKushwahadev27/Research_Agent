@@ -1,0 +1,94 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #172033;
+  background: #f3f6fb;
+}
+
+* { box-sizing: border-box; }
+
+body { margin: 0; }
+
+.page {
+  width: min(1120px, calc(100% - 2rem));
+  margin: 0 auto;
+  padding: 2rem 0 4rem;
+}
+
+.page-header { margin-bottom: 1.5rem; }
+.page-header h1 { margin: 0.2rem 0 0.5rem; }
+.eyebrow { color: #4768a5; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
+.panel, .brief-section, .source-list, .unanswered {
+  background: #fff;
+  border: 1px solid #dce3ee;
+  border-radius: 0.8rem;
+  margin: 1rem 0;
+  padding: 1.25rem;
+}
+
+form { display: grid; gap: 0.65rem; max-width: 720px; }
+input:not([type="checkbox"]) {
+  border: 1px solid #aebbd0;
+  border-radius: 0.4rem;
+  font: inherit;
+  padding: 0.65rem;
+  width: 100%;
+}
+fieldset { border: 1px solid #dce3ee; border-radius: 0.5rem; display: grid; gap: 0.6rem; padding: 1rem; }
+legend { font-weight: 700; padding: 0 0.4rem; }
+button, .button-link {
+  background: #2457a7;
+  border: 0;
+  border-radius: 0.45rem;
+  color: #fff;
+  cursor: pointer;
+  display: inline-block;
+  font: inherit;
+  font-weight: 650;
+  padding: 0.65rem 0.9rem;
+  text-decoration: none;
+}
+button:hover, .button-link:hover { background: #173d79; }
+.button-secondary { background: #526176; }
+.checkbox-row { align-items: center; display: flex; gap: 0.6rem; margin: 0.4rem 0; }
+.status-badge { background: #e6edf8; border-radius: 99px; display: inline-block; font-size: 0.8rem; font-weight: 700; padding: 0.45rem 0.75rem; }
+.status-completed { background: #d8f3e2; color: #125b31; }
+.status-partial, .status-awaiting_user { background: #fff1c8; color: #6a4b00; }
+.status-failed, .status-cancelled, .status-not_found { background: #ffe0df; color: #7d2420; }
+.run-heading, .action-row { align-items: center; display: flex; flex-wrap: wrap; gap: 0.7rem; justify-content: space-between; }
+.action-row { justify-content: flex-start; margin: 0.75rem 0; }
+.status-reason { white-space: pre-wrap; }
+.candidate-list { display: grid; gap: 0.8rem; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.candidate-card, .claim-card, .conflict-side { background: #f8faff; border: 1px solid #dce3ee; border-radius: 0.55rem; margin: 0.7rem 0; padding: 0.8rem; }
+.candidate-card h4 { margin: 0 0 0.35rem; }
+.progress-list { display: grid; gap: 0.45rem; max-height: 18rem; overflow: auto; padding-left: 1.5rem; }
+.progress-list li { padding-left: 0.2rem; }
+.brief-section h3 { margin-top: 0; }
+.claim-text { line-height: 1.55; }
+.citations { color: #546176; font-size: 0.9rem; }
+.verification-label { color: #405577; font-size: 0.8rem; }
+.not-found-note { color: #66551c; font-style: italic; }
+.conflict-group { border: 1px solid #d09226; border-radius: 0.5rem; margin: 0.8rem 0; padding: 0.8rem; }
+.conflict-group h4 { margin: 0 0 0.5rem; }
+.conflict-sides { display: grid; gap: 0.7rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.entity-header { border-left: 4px solid #2457a7; padding-left: 1rem; }
+.entity-header h3 { margin-bottom: 0.2rem; }
+.source-list ol { padding-left: 1.4rem; }
+.source-list li { margin: 0.4rem 0; overflow-wrap: anywhere; }
+.usage-footer { background: #e9eef6; border-radius: 0.5rem; margin-top: 1rem; padding: 0.8rem; }
+.error-message { color: #9c201b; white-space: pre-wrap; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; min-width: 800px; width: 100%; }
+th, td { border-bottom: 1px solid #dce3ee; padding: 0.65rem; text-align: left; vertical-align: top; }
+th { background: #e7edf6; }
+details { margin-bottom: 0.4rem; }
+summary { cursor: pointer; font-weight: 650; }
+pre { max-height: 18rem; max-width: 42rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.trace-warning { background: #fff3cc; }
+.trace-blocked { background: #ffe1d8; }
+.trace-error { background: #ffe5e5; }
+
+@media (max-width: 600px) {
+  .page { width: min(100% - 1rem, 1120px); padding-top: 1rem; }
+  .panel { padding: 0.85rem; }
+}

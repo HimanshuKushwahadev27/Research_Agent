@@ -14,8 +14,10 @@ import com.emi.research_agent.identify.CompanyIdentificationService;
 import com.emi.research_agent.research.ResearchLoopRequest;
 import com.emi.research_agent.research.ResearchLoopResult;
 import com.emi.research_agent.research.ResearchLoopService;
+import com.emi.research_agent.research.ResearchProgressPublisher;
 import com.emi.research_agent.plan.ResearchPlan;
 import com.emi.research_agent.store.ResearchStore;
+import com.emi.research_agent.trace.SecretRedactor;
 import com.emi.research_agent.tools.common.Clock;
 import com.emi.research_agent.tools.config.ToolClientProperties;
 import com.emi.research_agent.verify.ClaimVerificationResult;
@@ -82,7 +84,9 @@ class ResearchRunServiceTest {
                 new RunBudgetProperties(),
                 new RunCancellationRegistry(),
                 new ObjectMapper().findAndRegisterModules(),
-                clock);
+                clock,
+                mock(ResearchProgressPublisher.class),
+                new SecretRedactor());
 
         var identity = new CompanyIdentificationResult(
                 CompanyIdentificationResult.Status.RESOLVED,
@@ -123,6 +127,73 @@ class ResearchRunServiceTest {
         verify(extractionService, times(1)).extract(any(), any());
         verify(verificationService, times(1)).verify(any(), any());
         assertThat(assemblyCalls.get()).isEqualTo(1);
+    }
+
+    @Test
+    void nonInteractiveModeListsAlternativeCandidatesInBriefReason() {
+        var store = new TestResearchStore();
+        var identification = mock(CompanyIdentificationService.class);
+        var extractionService = mock(ClaimExtractionService.class);
+        var verificationService = mock(ClaimVerificationService.class);
+        var now = Instant.parse("2026-06-01T00:00:00Z");
+        Clock clock = () -> now;
+        var toolProperties = new ToolClientProperties(
+                null, null, null, null, null,
+                new ToolClientProperties.PricingConfig(Map.of()));
+        BudgetManager budget = new InMemoryBudgetManager(toolProperties, clock, new RunBudgetProperties());
+        var research = new ResearchLoopResult(
+                ResearchLoopResult.Status.COMPLETE, List.of(), List.of(), 1, 1, 1, 0,
+                ResearchLoopResult.StopReason.ALL_QUESTIONS_ANSWERED);
+        var researchService = new StubResearchLoopService(research, new AtomicInteger());
+        var capturedRequests = new java.util.ArrayList<BriefAssemblyRequest>();
+        var assembler = new BriefAssembler(null, null, null, null) {
+            @Override
+            public BriefAssemblyResult assemble(BriefAssemblyRequest request) {
+                capturedRequests.add(request);
+                return new BriefAssemblyResult(
+                        BriefAssemblyResult.Status.UNAVAILABLE, null, null, null, "No brief");
+            }
+        };
+        var service = new ResearchRunService(
+                identification,
+                researchService,
+                extractionService,
+                verificationService,
+                assembler,
+                store,
+                budget,
+                new RunBudgetProperties(),
+                new RunCancellationRegistry(),
+                new ObjectMapper().findAndRegisterModules(),
+                clock,
+                mock(ResearchProgressPublisher.class),
+                new SecretRedactor());
+
+        var primary = new CompanyIdentificationResult.Identity(
+                "Mercury Financial", "mercury.com", "US", "US fintech.",
+                List.of(new CompanyIdentificationResult.Evidence("https://mercury.com", "Mercury", 0, 7)));
+        var alt = new CompanyIdentificationResult.Identity(
+                "Mercury Systems", "mrcy.com", "US", "Defense tech.",
+                List.of(new CompanyIdentificationResult.Evidence("https://mrcy.com", "Mercury", 0, 7)));
+        when(identification.identify(any(), any())).thenReturn(new CompanyIdentificationResult(
+                CompanyIdentificationResult.Status.NEEDS_CLARIFICATION,
+                null,
+                List.of(primary, alt),
+                "Multiple candidates."));
+        when(extractionService.extract(any(), any())).thenReturn(
+                new ClaimExtractionResult(ClaimExtractionResult.Status.COMPLETE, List.of(), 0, 0, 0, 0));
+        when(verificationService.verify(any(), any())).thenReturn(
+                new ClaimVerificationResult(
+                        ClaimVerificationResult.Status.COMPLETE,
+                        List.of(),
+                        new ClaimVerificationResult.Statistics(0, 0, 0, 0, 0),
+                        0));
+
+        service.start(new ResearchRunRequest(new Brief.CompanyInput("Mercury", null, "US"), null, true));
+
+        assertThat(capturedRequests).singleElement().satisfies(req ->
+                assertThat(req.identification().resolvedEntity().selectionReason())
+                        .contains("Mercury Systems (mrcy.com)"));
     }
 
     private static final class StubResearchLoopService extends ResearchLoopService {

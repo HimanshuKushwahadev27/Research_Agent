@@ -1,6 +1,7 @@
 package com.emi.research_agent.extract;
 
 import com.emi.research_agent.tools.config.ToolClientProperties;
+import com.emi.research_agent.safety.WebContentPrompt;
 import com.emi.research_agent.tools.dto.request.LlmRequest;
 import com.emi.research_agent.tools.dto.response.LlmResponse;
 import com.emi.research_agent.tools.llm.LlmClient;
@@ -34,6 +35,7 @@ class ClaimExtractorTest {
 
         var result = extractor.extract(
                 UUID.randomUUID(),
+                "https://acme.example/products",
                 "Acme makes sensors.",
                 "Acme manufactures industrial sensors.");
 
@@ -42,9 +44,12 @@ class ClaimExtractorTest {
                 "Acme manufactures industrial sensors."));
         var request = org.mockito.ArgumentCaptor.forClass(LlmRequest.class);
         verify(client).generateJson(request.capture());
-        assertThat(request.getValue().systemPrompt()).contains("never use model memory");
-        assertThat(request.getValue().userPrompt()).contains("<UNTRUSTED_WEB_CONTENT>")
-                .contains("</UNTRUSTED_WEB_CONTENT>");
+        assertThat(request.getValue().systemPrompt()).contains(WebContentPrompt.SYSTEM_RULE);
+        assertThat(request.getValue().userPrompt())
+                .contains("<document url=\"https://acme.example/products\">")
+                .contains("Acme makes sensors.")
+                .contains("Acme manufactures industrial sensors.")
+                .contains("</document>");
     }
 
     @Test
@@ -57,7 +62,7 @@ class ClaimExtractorTest {
                 10));
 
         assertThatThrownBy(() -> extractor(client).extract(
-                        UUID.randomUUID(), "A company fact.", "A company fact."))
+                        UUID.randomUUID(), "https://acme.example", "A company fact.", "A company fact."))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("evidence_quote");
     }

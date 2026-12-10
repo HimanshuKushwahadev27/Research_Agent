@@ -2,6 +2,7 @@ package com.emi.research_agent.research;
 
 import com.emi.research_agent.assemble.Brief;
 import com.emi.research_agent.plan.ResearchPlan;
+import com.emi.research_agent.safety.WebContentPrompt;
 import com.emi.research_agent.store.ResearchStore;
 import com.emi.research_agent.tools.chunking.PageChunker;
 import com.emi.research_agent.tools.config.ToolClientProperties;
@@ -74,7 +75,14 @@ class ResearchNoteExtractorTest {
             assertThat(text.substring(note.evidenceStart(), note.evidenceEnd()))
                     .isEqualTo(note.evidenceQuote());
         });
-        verify(client).generateJson(any());
+        var request = org.mockito.ArgumentCaptor.forClass(
+                com.emi.research_agent.tools.dto.request.LlmRequest.class);
+        verify(client).generateJson(request.capture());
+        assertThat(request.getValue().systemPrompt()).contains(WebContentPrompt.SYSTEM_RULE);
+        assertThat(request.getValue().userPrompt())
+                .contains("<document url=\"https://acme.example/products\">")
+                .contains("Acme manufactures industrial sensors.")
+                .contains("</document>");
     }
 
     @Test

@@ -40,6 +40,9 @@ public class RunEntity {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "error_message", columnDefinition = "TEXT")
+    private String error;
+
     protected RunEntity() {
     }
 
@@ -51,11 +54,12 @@ public class RunEntity {
         this.state = run.state();
         this.createdAt = run.createdAt();
         this.updatedAt = run.updatedAt();
+        this.error = run.error();
     }
 
     public ResearchStore.RunRecord toRecord() {
         return new ResearchStore.RunRecord(
-                id, companyInputJson, runRequestJson, status, state, createdAt, updatedAt);
+                id, companyInputJson, runRequestJson, status, state, createdAt, updatedAt, error);
     }
 
     public UUID getId() {
@@ -69,11 +73,13 @@ public class RunEntity {
     public void updateState(RunState state, Instant updatedAt) {
         this.state = state;
         this.updatedAt = updatedAt;
+        this.error = null;
     }
 
-    public void updateOutcome(Brief.Status status, RunState state, Instant updatedAt) {
+    public void updateOutcome(Brief.Status status, RunState state, Instant updatedAt, String error) {
         this.status = status;
         this.state = state;
         this.updatedAt = updatedAt;
+        this.error = error;
     }
 }

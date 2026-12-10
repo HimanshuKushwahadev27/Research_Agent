@@ -17,15 +17,33 @@ public interface ResearchStore {
 
     Optional<RunRecord> findRun(UUID runId);
 
+    default List<RunRecord> findRecentRuns(int limit) {
+        return List.of();
+    }
+
     List<RunRecord> findRunsByStates(List<RunState> states);
 
     boolean updateRunState(UUID runId, RunState state, Instant updatedAt);
 
     boolean updateRunOutcome(UUID runId, Brief.Status status, RunState state, Instant updatedAt);
 
+    default boolean updateRunOutcome(
+            UUID runId,
+            Brief.Status status,
+            RunState state,
+            Instant updatedAt,
+            String error
+    ) {
+        return updateRunOutcome(runId, status, state, updatedAt);
+    }
+
     void saveStep(StepRecord step);
 
     Optional<StepRecord> findStep(UUID runId, String stepKey);
+
+    default Optional<StepRecord> findLatestStepByType(UUID runId, String stepType) {
+        return Optional.empty();
+    }
 
     void savePage(PageRecord page);
 
@@ -46,8 +64,21 @@ public interface ResearchStore {
             Brief.Status status,
             RunState state,
             Instant createdAt,
-            Instant updatedAt
+            Instant updatedAt,
+            String error
     ) {
+        public RunRecord(
+                UUID id,
+                String companyInputJson,
+                String runRequestJson,
+                Brief.Status status,
+                RunState state,
+                Instant createdAt,
+                Instant updatedAt
+        ) {
+            this(id, companyInputJson, runRequestJson, status, state, createdAt, updatedAt, null);
+        }
+
         public RunRecord(
                 UUID id,
                 String companyInputJson,
@@ -56,7 +87,7 @@ public interface ResearchStore {
                 Instant createdAt,
                 Instant updatedAt
         ) {
-            this(id, companyInputJson, "{}", status, state, createdAt, updatedAt);
+            this(id, companyInputJson, "{}", status, state, createdAt, updatedAt, null);
         }
     }
 
