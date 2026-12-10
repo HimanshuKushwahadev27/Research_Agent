@@ -1,0 +1,4 @@
+id,company_name,category,holdout,expected_outcome,run_id,actual_state,actual_status,outcome_matched,total_claims_in_final,supported_claims_by_judge,unsupported_claims_in_final,supported_claim_share,sections_covered,section_coverage,input_tokens,output_tokens,estimated_cost_usd,elapsed_seconds,conflicts_detected,pages_fetched,pages_failed,failed_page_rate,not_found_correct,disambiguation_correct,error
+nvidia,NVIDIA Corporation,LARGE_LISTED,false,COMPLETE,e4b38473-eb3e-4d93-b4c6-28349a42c606,PARTIAL,PARTIAL,false,0,0,0,,0,0.0000,70058,8576,0,325.894,0,0,24,1.0000,,,
+fake-kestrel,Kestrel Quantum Widgets Pvt Ltd,NON_EXISTENT,false,NOT_FOUND,e30a9ba6-7520-4e66-a3b4-9dca07cb181c,NOT_FOUND,,true,0,0,0,,0,0.0000,5733,51,0,5.728,0,0,9,1.0000,true,,
+apollo-interactive,Apollo,AMBIGUOUS_NAME,false,NEEDS_CLARIFICATION,669fb4c4-781a-43e6-9d30-5f60dbeb1138,PARTIAL,PARTIAL,false,0,0,0,,0,0.0000,74814,8131,0,306.785,0,0,38,1.0000,,false,

@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
 
 import java.io.IOException;
 import java.net.URI;
@@ -19,12 +21,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
+@Slf4j
 @RequiredArgsConstructor 
 public class GeminiLlmClient implements LlmClient {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final ToolClientProperties.ProviderConfig config;
-
+    
     @Override
     public LlmResponse generateJson(LlmRequest request) {
         if (config.apiKey().isBlank()) {
@@ -35,6 +38,9 @@ public class GeminiLlmClient implements LlmClient {
         var uri = URI.create(config.baseUrl() + "/models/"
                 + URLEncoder.encode(model, StandardCharsets.UTF_8).replace("+", "%20")
                 + ":generateContent");
+
+        log.info("Gemini call: model={} uri={}", model,
+        uri.toString().replaceAll("key=[^&]+", "key=***"));
         var body = Map.of(
                 "systemInstruction", Map.of("parts", List.of(Map.of("text", request.systemPrompt()))),
                 "contents", List.of(Map.of(
