@@ -116,7 +116,9 @@ class ResearchRunServiceTest {
                 1,
                 0,
                 0,
-                ResearchLoopResult.StopReason.MAX_ROUNDS);
+                ResearchLoopResult.StopReason.MAX_ROUNDS,
+                0,
+                true);
         var researchService = new StubResearchLoopService(research, researchCalls);
         var assembler = new StubBriefAssembler(
                 new BriefAssemblyResult(
@@ -161,6 +163,7 @@ class ResearchRunServiceTest {
                 null);
         ResearchRunResult first = service.start(request);
         assertThat(first.state()).isEqualTo(RunState.PARTIAL);
+        assertThat(first.reason()).isEqualTo("research planner failed; used a deterministic template plan");
         assertThat(first.unansweredQuestions()).extracting(ResearchPlan.Question::id).containsExactly("q1");
         assertThat(store.findRun(first.runId()).orElseThrow().runRequestJson())
                 .contains("\"max_tokens\":40000")
@@ -171,6 +174,7 @@ class ResearchRunServiceTest {
         ResearchRunResult resumed = service.resume(first.runId());
 
         assertThat(resumed.state()).isEqualTo(RunState.PARTIAL);
+        assertThat(resumed.reason()).isEqualTo("research planner failed; used a deterministic template plan");
         verify(identification, times(1)).identify(any(), any());
         assertThat(researchCalls.get()).isEqualTo(1);
         verify(extractionService, times(1)).extract(any(), any());

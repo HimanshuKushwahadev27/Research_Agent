@@ -153,8 +153,8 @@
     panel.hidden = false;
     for (const candidate of run.candidates) {
       const card = element("article", undefined, "candidate-card");
-      card.append(element("h4", candidate.canonicalName));
-      card.append(element("p", [candidate.domain, candidate.country].filter(Boolean).join(" · ")));
+      card.append(element("h4", candidateDisplayName(candidate)));
+      card.append(element("p", candidate.country || ""));
       card.append(element("p", candidate.selectionReason));
       addRunAction(card, "Choose this company", async () => {
         try {
@@ -170,6 +170,16 @@
       });
       list.append(card);
     }
+  }
+
+  function candidateDisplayName(candidate) {
+    const domain = String(candidate.domain || "").trim().toLowerCase().replace(/^www\./, "");
+    if (!domain) return candidate.canonicalName;
+    const firstLabel = domain.split(".", 1)[0];
+    const displayName = firstLabel
+      ? firstLabel.charAt(0).toUpperCase() + domain.slice(firstLabel.length)
+      : domain;
+    return `${displayName} (${domain})`;
   }
 
   function addSafeCitation(parent, source, citationNumbers) {
@@ -351,7 +361,7 @@
     document.getElementById("run-company").textContent =
       run.resolvedEntity?.canonical_name || run.companyInput?.name || "Research run";
     const badge = document.getElementById("run-status");
-    badge.textContent = terminalStates.has(run.state) ? (run.status || run.state) : run.state;
+    badge.textContent = run.state;
     badge.className = `status-badge status-${String(run.state).toLowerCase()}`;
     const reason = document.getElementById("run-reason");
     reason.textContent = run.reason || "";

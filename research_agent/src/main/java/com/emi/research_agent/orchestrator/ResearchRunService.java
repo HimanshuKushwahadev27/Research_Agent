@@ -628,32 +628,36 @@ public class ResearchRunService {
     }
 
     private String partialReason(UUID runId, ResearchLoopResult research) {
+        String reason = null;
         if (budgetManager.isAnyDailyQuotaExhausted()) {
-            return "provider daily quota exhausted";
-        }
-        if (research != null
+            reason = "provider daily quota exhausted";
+        } else if (research != null
                 && research.stopReason() == ResearchLoopResult.StopReason.PROVIDER_DAILY_QUOTA_EXHAUSTED) {
-            return "provider daily quota exhausted";
+            reason = "provider daily quota exhausted";
+        } else if (research != null && research.stopReason() == ResearchLoopResult.StopReason.CALL_BUDGET) {
+            reason = "call budget for research reached";
+        } else {
+            Optional<BudgetManager.Phase> callLimitStage = budgetManager.callBudgetExceededStage(runId);
+            if (callLimitStage.isPresent()) {
+                String stage = switch (callLimitStage.get()) {
+                    case IDENTIFY -> "identify";
+                    case RESEARCH -> "research";
+                    case EXTRACTION -> "extract";
+                    case FINALIZATION -> "verification";
+                    case ASSEMBLY -> "assembly";
+                    case JUDGE -> "judge";
+                };
+                reason = "call budget for " + stage + " reached";
+            } else if (research != null && research.providerFailures() > 0) {
+                reason = "provider calls failed during research";
+            }
         }
-        if (research != null && research.stopReason() == ResearchLoopResult.StopReason.CALL_BUDGET) {
-            return "call budget for research reached";
+        if (research != null && research.plannerFallbackUsed()) {
+            reason = reason == null
+                    ? "research planner failed; used a deterministic template plan"
+                    : reason + "; research planner failed and a deterministic template plan was used";
         }
-        Optional<BudgetManager.Phase> callLimitStage = budgetManager.callBudgetExceededStage(runId);
-        if (callLimitStage.isPresent()) {
-            String stage = switch (callLimitStage.get()) {
-                case IDENTIFY -> "identify";
-                case RESEARCH -> "research";
-                case EXTRACTION -> "extract";
-                case FINALIZATION -> "verification";
-                case ASSEMBLY -> "assembly";
-                case JUDGE -> "judge";
-            };
-            return "call budget for " + stage + " reached";
-        }
-        if (research != null && research.providerFailures() > 0) {
-            return "provider calls failed during research";
-        }
-        return null;
+        return reason;
     }
 
     // A method to restore usage charges for a given research run. It retrieves trace events from the research store, filters for successful events with non-zero token usage, and maps them to UsageCharge objects. If any event's output JSON cannot be parsed, an exception is thrown.

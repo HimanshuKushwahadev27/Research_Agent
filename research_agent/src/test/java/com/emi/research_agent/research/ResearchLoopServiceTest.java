@@ -67,6 +67,33 @@ class ResearchLoopServiceTest {
     }
 
     @Test
+    void continuesSearchingWithAPlannerTemplateFallback() {
+        UUID runId = UUID.randomUUID();
+        var identity = identity();
+        var planner = mock(ResearchPlanner.class);
+        when(planner.plan(eq(runId), eq(identity), eq(1), anyList(), anyList()))
+                .thenReturn(new ResearchPlan(1, List.of(question()), true));
+        var search = mock(SearchClient.class);
+        when(search.search(any())).thenReturn(List.of());
+        var budget = mock(BudgetManager.class);
+        when(budget.charges(runId)).thenReturn(List.of());
+        when(budget.totalCostUsd(runId)).thenReturn(BigDecimal.ZERO);
+        var properties = loopProperties();
+        properties.setMaxRounds(1);
+        var service = service(
+                planner, search, mock(PageFetcher.class), mock(PageRelevanceEvaluator.class),
+                mock(ResearchNoteExtractor.class), mock(ResearchStore.class), budget,
+                mock(ResearchProgressPublisher.class), properties);
+
+        var result = service.research(new ResearchLoopRequest(
+                runId, identity, new Brief.Limits(10_000, BigDecimal.ONE, 60)));
+
+        assertThat(result.status()).isEqualTo(ResearchLoopResult.Status.PARTIAL);
+        assertThat(result.plannerFallbackUsed()).isTrue();
+        verify(search).search(any());
+    }
+
+    @Test
     void stopsTheResearchStageWhenTheProviderDailyQuotaIsExhausted() {
         UUID runId = UUID.randomUUID();
         var budget = mock(BudgetManager.class);

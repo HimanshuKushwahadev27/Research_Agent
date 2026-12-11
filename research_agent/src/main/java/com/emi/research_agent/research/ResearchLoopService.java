@@ -91,6 +91,7 @@ public class ResearchLoopService {
         var counts = new Counts();
         int consecutiveNoProgress = 0;
         int rounds = 0;
+        boolean plannerFallbackUsed = false;
         ResearchLoopResult.StopReason stopReason = ResearchLoopResult.StopReason.MAX_ROUNDS;
 
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -123,6 +124,7 @@ public class ResearchLoopService {
                     stopReason = ResearchLoopResult.StopReason.PROVIDER_DAILY_QUOTA_EXHAUSTED;
                     break;
                 }
+                plannerFallbackUsed |= plan.templateFallback();
 
                 for (ResearchPlan.Question question : plan.questions()) {
                     QuestionState state = questionStates.computeIfAbsent(question.id(), ignored ->
@@ -253,7 +255,8 @@ public class ResearchLoopService {
                 counts.pagesFetched,
                 counts.pagesFailed,
                 stopReason,
-                counts.providerFailures);
+                counts.providerFailures,
+                plannerFallbackUsed);
     }
 
     

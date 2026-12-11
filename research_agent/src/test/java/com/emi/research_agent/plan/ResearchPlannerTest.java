@@ -9,6 +9,7 @@ import com.emi.research_agent.tools.config.ToolClientProperties;
 import com.emi.research_agent.tools.dto.response.LlmResponse;
 import com.emi.research_agent.tools.llm.LlmClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -62,7 +63,7 @@ class ResearchPlannerTest {
     }
 
     @Test
-    void rejectsAnInitialPlanThatOmitsRequiredSections() {
+    void fallsBackWhenAnInitialPlanOmitsRequiredSections() {
         var client = mock(LlmClient.class);
         when(client.generateJson(any())).thenReturn(new LlmResponse(
                 """
@@ -74,11 +75,85 @@ class ResearchPlannerTest {
                 10,
                 10));
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
-                        planner(client, mock(ResearchStore.class))
-                                .plan(UUID.randomUUID(), identity(), 1, List.of(), List.of()))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("cover all brief sections");
+        var plan = planner(client, mock(ResearchStore.class))
+                .plan(UUID.randomUUID(), identity(), 1, List.of(), List.of());
+
+        assertThat(plan.templateFallback()).isTrue();
+        assertThat(plan.questions()).hasSize(Brief.SectionKey.values().length);
+        assertThat(plan.questions().getFirst().suggestedQueries()).containsExactly("Acme company");
+        verify(client).generateJson(any());
+    }
+
+    @Test
+    void normalizesOneThreeAndZeroSuggestedQueriesWithoutFailing() throws Exception {
+        UUID runId = UUID.randomUUID();
+        var client = mock(LlmClient.class);
+        var properties = new ResearchLoopProperties();
+        properties.setMaxQueriesPerQuestion(2);
+        var store = mock(ResearchStore.class);
+        when(store.findStep(eq(runId), anyString())).thenReturn(Optional.empty());
+        when(client.generateJson(any())).thenReturn(new LlmResponse(
+                planWithQueryCounts(new ObjectMapper()), "gemini-test", 10, 10));
+
+        var plan = planner(client, store, properties).plan(runId, identity(), 1, List.of(), List.of());
+        var bySection = new java.util.EnumMap<Brief.SectionKey, ResearchPlan.Question>(Brief.SectionKey.class);
+        plan.questions().forEach(question -> bySection.put(question.section(), question));
+
+        assertThat(bySection.get(Brief.SectionKey.OVERVIEW).suggestedQueries())
+                .containsExactly("Acme About");
+        assertThat(bySection.get(Brief.SectionKey.PRODUCTS_SERVICES).suggestedQueries())
+                .containsExactly("Acme first", "Acme second");
+        assertThat(bySection.get(Brief.SectionKey.FUNDING_FINANCIALS).suggestedQueries())
+                .containsExactly("Acme funding");
+        assertThat(plan.templateFallback()).isFalse();
+        verify(client).generateJson(any());
+    }
+
+    @Test
+    void retriesUnparseableResponseOnceThenUsesTemplatePlan() {
+        UUID runId = UUID.randomUUID();
+        var client = mock(LlmClient.class);
+        when(client.generateJson(any()))
+                .thenReturn(new LlmResponse("not json", "gemini-test", 10, 10))
+                .thenReturn(new LlmResponse("{still not json", "gemini-test", 10, 10));
+
+        var plan = planner(client, mock(ResearchStore.class))
+                .plan(runId, identity(), 1, List.of(), List.of());
+
+        assertThat(plan.templateFallback()).isTrue();
+        assertThat(plan.questions()).hasSize(Brief.SectionKey.values().length);
+        assertThat(plan.questions()).anySatisfy(question ->
+                assertThat(question.suggestedQueries()).contains("Acme funding"));
+        verify(client, times(2)).generateJson(any());
+    }
+
+    @Test
+    void retriesProviderReportedInvalidJsonOnce() {
+        UUID runId = UUID.randomUUID();
+        var client = mock(LlmClient.class);
+        when(client.generateJson(any()))
+                .thenThrow(new LlmClient.ProviderException("Gemini returned invalid JSON", false))
+                .thenReturn(new LlmResponse(PLAN_JSON, "gemini-test", 10, 10));
+
+        var plan = planner(client, mock(ResearchStore.class))
+                .plan(runId, identity(), 1, List.of(), List.of());
+
+        assertThat(plan.templateFallback()).isFalse();
+        verify(client, times(2)).generateJson(any());
+    }
+
+    @Test
+    void doesNotRetryNonParsePlannerFailures() {
+        UUID runId = UUID.randomUUID();
+        var client = mock(LlmClient.class);
+        when(client.generateJson(any()))
+                .thenThrow(new LlmClient.ProviderException("Gemini request failed", false));
+
+        var plan = planner(client, mock(ResearchStore.class))
+                .plan(runId, identity(), 1, List.of(), List.of());
+
+        assertThat(plan.templateFallback()).isTrue();
+        verify(client).generateJson(any());
     }
 
     @Test
@@ -102,6 +177,12 @@ class ResearchPlannerTest {
     }
 
     private ResearchPlanner planner(LlmClient client, ResearchStore store) {
+        return planner(client, store, new ResearchLoopProperties());
+    }
+
+    private ResearchPlanner planner(
+            LlmClient client, ResearchStore store, ResearchLoopProperties loopProperties
+    ) {
         var gemini = new ToolClientProperties.ProviderConfig(
                 "test-key", "http://localhost", "gemini-test", Duration.ofSeconds(1), 1024);
         var tools = new ToolClientProperties(
@@ -118,7 +199,28 @@ class ResearchPlannerTest {
                 new ObjectMapper().findAndRegisterModules(),
                 () -> Instant.parse("2026-06-15T00:00:00Z"),
                 tools,
-                new ResearchLoopProperties());
+                loopProperties);
+    }
+
+    private String planWithQueryCounts(ObjectMapper mapper) throws Exception {
+        var root = mapper.createObjectNode();
+        var questions = root.putArray("questions");
+        for (Brief.SectionKey section : Brief.SectionKey.values()) {
+            String id = section.name().toLowerCase(java.util.Locale.ROOT);
+            ObjectNode question = questions.addObject();
+            question.put("question_id", id);
+            question.put("section", id);
+            question.put("question", "What does Acme do?");
+            question.put("priority", "MEDIUM");
+            var queries = question.putArray("suggested_queries");
+            switch (section) {
+                case OVERVIEW -> queries.add(" Acme About ").add("ACME ABOUT").add("  ");
+                case PRODUCTS_SERVICES -> queries.add("Acme first").add("Acme second").add("Acme third");
+                case FUNDING_FINANCIALS -> { }
+                default -> queries.add("Acme " + id);
+            }
+        }
+        return mapper.writeValueAsString(root);
     }
 
     private CompanyIdentificationResult.Identity identity() {

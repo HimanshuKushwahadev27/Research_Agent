@@ -6,7 +6,11 @@ import java.util.List;
 import java.util.Objects;
 
 //simple record to represent a research plan for a given round, including the questions to be answered
-public record ResearchPlan(int round, List<Question> questions) {
+public record ResearchPlan(int round, List<Question> questions, boolean templateFallback) {
+    public ResearchPlan(int round, List<Question> questions) {
+        this(round, questions, false);
+    }
+
     public ResearchPlan {
         if (round < 1) {
             throw new IllegalArgumentException("round must be positive");

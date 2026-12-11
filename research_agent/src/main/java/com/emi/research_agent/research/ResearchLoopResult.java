@@ -16,8 +16,23 @@ public record ResearchLoopResult(
         int pagesFetched,
         int pagesFailed,
         StopReason stopReason,
-        int providerFailures
+        int providerFailures,
+        boolean plannerFallbackUsed
 ) {
+    public ResearchLoopResult(
+            Status status,
+            List<ResearchPlan.Question> questions,
+            List<ResearchNote> notes,
+            int rounds,
+            int searches,
+            int pagesFetched,
+            int pagesFailed,
+            StopReason stopReason,
+            int providerFailures
+    ) {
+        this(status, questions, notes, rounds, searches, pagesFetched, pagesFailed, stopReason, providerFailures, false);
+    }
+
     public ResearchLoopResult(
             Status status,
             List<ResearchPlan.Question> questions,
@@ -28,7 +43,7 @@ public record ResearchLoopResult(
             int pagesFailed,
             StopReason stopReason
     ) {
-        this(status, questions, notes, rounds, searches, pagesFetched, pagesFailed, stopReason, 0);
+        this(status, questions, notes, rounds, searches, pagesFetched, pagesFailed, stopReason, 0, false);
     }
 
     public ResearchLoopResult {

@@ -10,6 +10,14 @@
 <body>
   <main class="page">
     <header class="page-header">
+      <div class="topbar">
+        <a class="brand" href="/">Company Research Agent</a>
+        <nav class="top-nav" aria-label="Main navigation">
+          <a href="/">New run</a>
+          <a href="/api/runs">Runs</a>
+          <a href="/swagger-ui.html">Swagger</a>
+        </nav>
+      </div>
       <p class="eyebrow">Company Research Agent</p>
       <h1>Research a company</h1>
       <p>Source-backed research, independently verified before the brief is assembled.</p>
@@ -37,7 +45,7 @@
           <label for="max-tokens">Maximum tokens</label>
           <input id="max-tokens" name="maxTokens" type="number" min="1" required>
           <label for="max-cost">Maximum cost (USD)</label>
-          <input id="max-cost" name="maxCostUsd" type="number" min="0.000001" step="0.01" required>
+          <input id="max-cost" name="maxCostUsd" type="number" min="1" required>
           <label for="max-seconds">Maximum time (seconds)</label>
           <input id="max-seconds" name="maxSeconds" type="number" min="1" required>
         </fieldset>
