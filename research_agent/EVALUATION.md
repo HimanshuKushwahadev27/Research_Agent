@@ -23,6 +23,15 @@ The remaining 16 of the 18 companies in [companies.json](src/main/resources/eval
 - VMware, HashiCorp
 - Tata Consultancy Services, BrowserStack, Aurora, Vespera Hyperloop Dynamics Ltd
 
+The dataset categories test:
+
+- **Large listed / Indian startups:** breadth of public filings, financials, leadership, and news.
+- **Small niche:** honest partial/not-found behavior for thin or private sources.
+- **Ambiguous names:** clarification or best-candidate selection.
+- **Acquired or renamed:** ownership/acquisition and post-acquisition identity.
+- **Non-existent:** no brief and `NOT_FOUND`.
+- **Hold-outs:** unseen final verification for one company in each category.
+
 The full 18-company dataset remains in `src/main/resources/eval/companies.json`. Once quota allows, rerun it from `research_agent/` with:
 
 ```bash
@@ -36,6 +45,17 @@ For tuning-only runs, set `EVAL_INCLUDE_HOLDOUT=false`. The independent judge ca
 
 With only two cases, percentages are small-sample indicators, not statistically meaningful rates. Counts are reported alongside every percentage. Independent judging sampled claims rather than checking every claim; the stage cap is 8 calls. The latest NVIDIA result reported 7/7 claims checked and 32 not checked; the recent reduced run checked 0 claims.
 
+## Metric Definitions
+
+| Metric | Definition |
+|---|---|
+| Outcome match | Actual run state matches the expected outcome in [companies.json](src/main/resources/eval/companies.json). |
+| Supported claim share | `SUPPORTED / checked claims` by the independent judge; unchecked or missing-passage claims are not silently unsupported. |
+| NOT_FOUND accuracy | Correct non-existent-company cases / non-existent cases. |
+| Disambiguation accuracy | Cases requiring clarification or alternate-candidate handling that match the expected behavior. |
+| Failed-page rate | `pages_failed / (pages_fetched + pages_failed)`; every outcome other than `OK` counts as failed. |
+| Section coverage | Covered sections / 8; only briefs that were produced contribute to the brief-average. |
+
 ## Recent reduced-run results
 
 | ID | Actual state | Outcome | Judge | Coverage | Failed-page rate | Time |
@@ -44,6 +64,12 @@ With only two cases, percentages are small-sample indicators, not statistically 
 | `fake-kestrel` | `NOT_FOUND` | PASS | 0/0 checked | 0/8 (0.0%) | 28.6% (2/7) | 7.628s |
 
 Overall: 2/2 expected outcomes matched, 1/1 NOT_FOUND correct, 1/1 disambiguation correct, 11/17 fetches failed (64.7%). No briefs produced, so average cost and average time/coverage per brief are both over a brief count of N=0. `0/0 checked` means no claims were available to judge.
+
+## Manual Review
+
+| Company | Claims checked | Correct | Precision | Errors found |
+|---|---:|---:|---:|---|
+| TODO(me): company | TODO(me): count | TODO(me): count | TODO(me): percentage | TODO(me): citation, number, date, or scope |
 
 ## Failure Analysis
 

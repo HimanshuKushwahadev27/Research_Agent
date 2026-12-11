@@ -1,95 +1,148 @@
 # Company Research Agent
 
-## Primitives
+## What it does
 
-- Java 21
-- Spring Boot 3.5
-- Maven wrapper
+Creates a source-backed company research brief in Markdown and JSON. Factual claims come from fetched public pages and must have a locatable evidence quote. The agent identifies the company, plans and performs research, extracts atomic claims, verifies them, and assembles one brief.
 
-## Run
+**Stack:** Java 21, Spring Boot 3.5, Maven, PostgreSQL through Flyway, H2 as a local/default runtime option, Gemini, Groq, Tavily, and Jsoup.
+
+## Setup
+
+Prerequisites: JDK 21, Maven (the wrapper is included), network access for providers/search, and PostgreSQL for a PostgreSQL run.
+
+**Environment:** `.env.example` is currently missing: `TODO(me): add .env.example and then copy it to .env`.
+Until it exists, set the variables below directly:
+
+| Variable | Purpose |
+|---|---|
+| `DB_URL` | JDBC URL |
+| `DB_USERNAME` | Database user |
+| `DB_PASSWORD` | Database password |
+| `GEMINI_API_KEY` | Gemini API key |
+| `GEMINI_MODEL` | Optional Gemini model override |
+| `GROQ_API_KEY` | Groq API key |
+| `GROQ_VERIFIER_MODEL` | Optional Groq verifier model override |
+| `TAVILY_API_KEY` | Tavily API key |
+| `EVAL_DATASET_PATH` | Optional evaluation dataset path |
+| `EVAL_OUTPUT_DIR` | Optional evaluation output directory |
+| `EVAL_INCLUDE_HOLDOUT` | Optional hold-out switch |
+| `EVAL_INDEPENDENT_JUDGE` | Optional independent judge switch |
+| `GEMINI_INPUT_USD_PER_MILLION` | Optional Gemini input pricing |
+| `GEMINI_OUTPUT_USD_PER_MILLION` | Optional Gemini output pricing |
+| `GROQ_INPUT_USD_PER_MILLION` | Optional Groq input pricing |
+| `GROQ_OUTPUT_USD_PER_MILLION` | Optional Groq output pricing |
+
+Optional provider pricing variables are defined in `application.yml`; no real keys are stored in the repository.
+
+Run:
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Health check:
+Offline tests:
 
 ```bash
-curl http://localhost:8080/actuator/health
+./mvnw -o test
 ```
 
-## Test
+Evaluation (run from `research_agent/`):
 
 ```bash
-./mvnw test
+EVAL_DATASET_PATH=classpath:eval/companies.json \
+EVAL_INCLUDE_HOLDOUT=true \
+./mvnw -o spring-boot:run -Dspring-boot.run.profiles=eval
 ```
 
-## Brief contract and persistence
+Docker: `Dockerfile` and `docker-compose.yml` exist. Compose currently requires `.env` and uses H2:
 
-The JSON response contract is defined by the Draft 2020-12 schema at
-[`src/main/resources/schema/brief.schema.json`](src/main/resources/schema/brief.schema.json).
-It requires the eight fixed research sections and source-backed claims with evidence
-quotes and offsets. The Java brief model is validated against this schema before use.
+```bash
+cp .env.example .env
+docker compose up --build
+```
 
-Flyway creates the run, checkpoint, fetched-page, claim, and trace-event tables.
-By default, H2 stores data in `~/company-research-agent`. To use PostgreSQL, provide
-`DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` environment variables with a PostgreSQL
-JDBC URL and credentials.
+## Architecture
 
-## THE FLOW
+```text
+Identify -> Plan -> Research loop -> Extract -> Verify -> Assemble
+   |           |          |             |          |          |
+  Tavily      8         notes/          claims    Groq       JSON +
+  Gemini      sections  evidence        quote     +         Markdown
+                        guard                     Gemini
+                                                    judge
+```
 
-Tavily finds candidate pages → our fetcher retrieves page text → Gemini resolves the company identity from fetched evidence (or returns not found / needs clarification) → Gemini plans section-specific research questions → the research loop ranks and fetches sources, filters wrong-company pages, and records source-backed notes → Gemini extracts atomic claims with quotes checked against stored page text → Groq independently verifies claims → Phase 7 assembles a schema-validated JSON brief and Markdown from the same supported claim set.
+Package responsibilities: `api` HTTP/SSE controllers; `identify` resolves or rejects company identity; `plan` creates section questions; `research` searches, fetches, and records notes; `extract` produces source-linked claims; `verify` validates quote/verifier outcomes; `assemble` renders both formats; `budget` and `safety` enforce limits and safety; `store` persists runs/pages/checkpoints; `trace`/`eval` expose diagnostics and evaluate output; `tools` contains provider/fetch interfaces and implementations; `orchestrator` coordinates stages.
 
-Claim verification receives only each claim and its cited cached page passages. It checks
-the verifier's supporting quote against that same page, re-verifies a narrowed rewrite once
-when a claim is only partially supported, and omits unsupported, contradicted, or unverifiable
-claims from the verified result.
+## How planning works
 
-## Brief assembly
+- Creates research questions for the eight fixed sections.
+- Uses one or more suggested queries per question.
+- Defaults to 2 rounds, 1 query per question, and 3 pages per question.
+- Stops on answered questions, no progress, budget/time limits, or call limits.
+- Stage call caps: identify 6, research 40, extraction 12, judge 8; 70 calls/run total.
 
-`BriefAssembler` accepts the identification, research, extraction, verification, limits, and
-usage results. It emits all eight sections in the schema-defined order, includes only
-`SUPPORTED` claims, and validates the resulting JSON against
-[`src/main/resources/schema/brief.schema.json`](src/main/resources/schema/brief.schema.json)
-before returning it alongside Markdown rendered from that same brief. Markdown includes
-linked numbered citations, a dated source list, conflict groups when they are supplied,
-explicit not-found notices, and run and verification statistics. Recent-news claims require
-a publication date within the 12 months before the injected run clock; undated and older
-items are excluded.
+## How verification works
 
-The current identity DTO does not include aliases or a public/private-company classification,
-and Phase 5 does not yet produce conflict groups. Assembly does not invent these facts: aliases
-remain empty, financial claims appear only when supported by sources, and conflicts are
-rendered only when a group is present. If identification is not resolved, assembly returns a
-typed status without generating a brief.
+- A claim must contain a verbatim quote, source URL, and character offsets matching stored page text.
+- Groq `openai/gpt-oss-20b` is the primary claim verifier.
+- `SUPPORTED` may enter the brief; `PARTIALLY_SUPPORTED` is narrowed and re-verified once.
+- `NOT_SUPPORTED` or `CONTRADICTED` claims are removed.
+- Provider/time failures are unverified, omitted from the brief, and reported; at most 40 claims are submitted.
+- The independent Gemini judge samples supported claims, up to the judge call/stage cap.
 
-## Phase 8 run reliability
+## JSON output
 
-`ResearchRunService` now connects identification, research, claim extraction, verification,
-and brief assembly. A run stores its original company input and limits, and checkpoints each
-completed stage. LLM and search calls also have deterministic request checkpoints; successful
-calls are recovered from their trace if the process stops after tracing but before saving the
-checkpoint. Existing page caching prevents completed fetches from being repeated.
+Top-level fields: `company_input`, `resolved_entity`, `status`, `limits`, `usage`, and exactly eight `sections`. A section has `key`, `status`, and `claims`. A claim has `id`, `text`, sources, verification, and optional conflict group. Each source includes URL, title, publisher, publication/retrieval dates, a verbatim quote, and offsets. See [brief.schema.json](src/main/resources/schema/brief.schema.json).
 
-Every LLM, search, and fetch call is checked against the run's time, token, and cost limits
-before the external request. Runs without explicit limits use defaults of 120,000 tokens, $1.00, and 300 seconds. The
-default 20% token and cost reserve is withheld from research for extraction, verification,
-and assembly. Set current model prices in the existing
-`research.tools.pricing.models` configuration to make cost estimates useful. Usage reports
-include input/output tokens by model, estimated cost, elapsed time, searches, and page results.
+## Assumptions
 
-Active runs are marked `INTERRUPTED` at startup. `POST /api/runs` returns `202 Accepted` and
-executes on virtual threads. Use `GET /api/runs/{runId}` for status, `GET /api/runs` for recent
-runs, and the `/brief.md` or `/brief.json` endpoints to read the stored verified brief.
-Runs awaiting identity selection can be resumed with `POST /api/runs/{runId}/clarify`.
-`POST /api/runs/{runId}/resume` and `/cancel` handle lifecycle changes. Progress is available
-over server-sent events at `/api/runs/{runId}/events`; redacted trace JSON is at
-`/api/runs/{runId}/trace`. OpenAPI UI is available at `/swagger-ui.html`.
+- “Recent news” means within the 12 months preceding the run date, using the publication date.
+- Interactive mode asks for clarification with 2+ distinct candidate domains and no website/country hint.
+- Non-interactive mode picks the best candidate and lists alternatives.
+- A claim counts as supported only with a locatable quote and verifier agreement.
+- Private-company financials appear only when a source states them.
+- Only public pages are used; paywalled content is not bypassed.
 
-The static research form and trace viewer are served from `/` and `/trace.html`. For Docker,
-copy `.env.example` to `.env`, add provider API keys, and run `docker compose up --build`.
-The Compose service stores H2 data in the persistent `research-data` volume. Secrets are read
-from `.env` and excluded from the build context.
+## Safety
 
-Provider retries/backoff remain enabled, and a configurable circuit breaker protects LLM
-providers; an optional fallback model is not configured.
+- Web text is wrapped in document delimiters and covered by an untrusted-data system rule.
+- The sanitizer removes hidden content and suspicious zero-width characters.
+- The regex injector detector flags but does not quarantine text.
+- HTTP/HTTPS fetching blocks private, loopback, link-local, and other unsafe addresses.
+- Trace output redacts secrets and API credentials.
+- Request validation and Problem Details handle invalid input.
+
+Not implemented: API rate limiting and the LLM-based injection classifier. DNS-rebinding defense is not implemented.
+
+## Known limitations
+
+- Gemini/Groq free-tier quotas may terminate runs or evaluations early.
+- Sections can remain `Not found` when budgets run out.
+- Source-quality ranking is basic.
+- Near-duplicate claims are not comprehensively merged.
+- Evaluation is currently a reduced set; see [EVALUATION.md](EVALUATION.md).
+
+## API and UI
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/runs` | Create and asynchronously execute a run |
+| GET | `/api/runs` | List recent runs |
+| GET | `/api/runs/defaults` | Return default limits |
+| GET | `/api/runs/{id}` | Return status, identity, limits, and usage |
+| GET | `/api/runs/{id}/brief.md` | Return the stored Markdown brief |
+| GET | `/api/runs/{id}/brief.json` | Return the stored JSON brief |
+| POST | `/api/runs/{id}/clarify` | Choose a candidate |
+| POST | `/api/runs/{id}/resume` | Resume an interrupted run |
+| POST | `/api/runs/{id}/cancel` | Cancel a run |
+| GET | `/api/runs/{id}/events` | Stream progress over SSE |
+| GET | `/api/runs/{id}/trace` | Export the redacted trace |
+
+UI: `/` for run submission, `/trace.html?runId=...` for trace viewing. Springdoc is present; OpenAPI UI is `/swagger-ui.html`.
+
+## Tests and evaluation
+
+- Offline tests: `./mvnw -o test`
+- Reduced evaluation: set `EVAL_DATASET_PATH` to `classpath:eval/smoke.json` or another result dataset and run the eval profile.
+- Full evaluation: `EVAL_DATASET_PATH=classpath:eval/companies.json EVAL_INCLUDE_HOLDOUT=true ./mvnw spring-boot:run -Dspring-boot.run.profiles=eval`
