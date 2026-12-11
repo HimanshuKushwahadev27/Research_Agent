@@ -214,6 +214,7 @@ public class ResearchRunService {
         if (run.state() != RunState.CREATED && !isActive(run.state())) {
             budgetManager.beginRun(runId, request.limits());
             budgetManager.restoreCharges(runId, restoredCharges(runId));
+            budgetManager.setPhase(runId, BudgetManager.Phase.FINALIZATION);
         }
         List<com.emi.research_agent.plan.ResearchPlan.Question> unanswered = research == null
                 ? List.of()

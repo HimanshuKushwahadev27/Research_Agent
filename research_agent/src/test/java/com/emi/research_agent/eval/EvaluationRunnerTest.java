@@ -2,6 +2,7 @@ package com.emi.research_agent.eval;
 
 import com.emi.research_agent.assemble.Brief;
 import com.emi.research_agent.assemble.BriefAssemblyResult;
+import com.emi.research_agent.budget.BudgetManager;
 import com.emi.research_agent.budget.RunBudgetProperties;
 import com.emi.research_agent.budget.RunBudgetReport;
 import com.emi.research_agent.identify.CompanyIdentificationResult;
@@ -11,6 +12,7 @@ import com.emi.research_agent.orchestrator.ResearchRunService;
 import com.emi.research_agent.orchestrator.ResearchRunStatus;
 import com.emi.research_agent.orchestrator.RunState;
 import com.emi.research_agent.store.ResearchStore;
+import com.emi.research_agent.trace.SecretRedactor;
 import com.emi.research_agent.tools.common.Clock;
 import com.emi.research_agent.tools.config.ToolClientProperties;
 import com.emi.research_agent.tools.dto.response.LlmResponse;
@@ -32,6 +34,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -46,6 +49,7 @@ class EvaluationRunnerTest {
                 mock(IndependentClaimJudge.class),
                 new EvalReportWriter(mapper),
                 new RunBudgetProperties(),
+                mock(BudgetManager.class),
                 EvalProperties.defaults(),
                 mapper,
                 new DefaultResourceLoader(),
@@ -124,7 +128,14 @@ class EvaluationRunnerTest {
                         Duration.ofSeconds(10), 2048),
                 null, null, null, null,
                 new ToolClientProperties.PricingConfig(Map.of()));
-        var judge = new IndependentClaimJudge(judgeLlm, store, mapper, toolProps);
+        var judge = new IndependentClaimJudge(
+                judgeLlm,
+                store,
+                mapper,
+                toolProps,
+                new SecretRedactor(),
+                mock(BudgetManager.class),
+                new RunBudgetProperties());
 
         String pageText = "Acme builds sensors. Mercury provides banking services.";
         when(judgeLlm.generateJson(any())).thenReturn(new LlmResponse(
@@ -194,6 +205,7 @@ class EvaluationRunnerTest {
                 judge,
                 new EvalReportWriter(mapper),
                 new RunBudgetProperties(),
+                mock(BudgetManager.class),
                 evalProps,
                 mapper,
                 new DefaultResourceLoader(),
@@ -205,7 +217,10 @@ class EvaluationRunnerTest {
         assertThat(overall.totalCases()).isEqualTo(4);
         assertThat(overall.outcomeMatches()).isEqualTo(4);
         assertThat(overall.supportedClaimsByJudge()).isEqualTo(2);
+        assertThat(overall.judgeSampledClaims()).isEqualTo(2);
         assertThat(overall.unsupportedClaimsInFinal()).isEqualTo(0);
+        assertThat(overall.judgeNotCheckedClaims()).isZero();
+        assertThat(overall.judgeMissingPassageClaims()).isZero();
         assertThat(overall.supportedClaimShare()).isEqualTo(1.0);
         assertThat(overall.notFoundAccuracy()).isEqualTo(1.0);
         assertThat(overall.disambiguationAccuracy()).isEqualTo(1.0);
@@ -217,9 +232,10 @@ class EvaluationRunnerTest {
         assertThat(output.outputFiles().csv()).exists();
         assertThat(output.outputFiles().json()).exists();
         assertThat(output.outputFiles().markdown()).exists();
-        assertThat(Files.readString(output.outputFiles().csv())).contains("acme-listed", "fake-co");
+        assertThat(Files.readString(output.outputFiles().csv()))
+                .contains("acme-listed", "fake-co", "judge_sampled_claims");
         assertThat(Files.readString(output.outputFiles().markdown()))
-                .contains("Overall Metrics", "Hold-Out Set Metrics", "100.0%");
+                .contains("Overall Metrics", "Hold-Out Set Metrics", "Claims sampled by independent judge", "100.0%");
 
         // Verify hold-out filtering disables hold-out cases during tuning runs
         EvalProperties devOnlyProps = new EvalProperties(

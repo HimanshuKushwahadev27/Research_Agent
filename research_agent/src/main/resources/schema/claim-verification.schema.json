@@ -39,8 +39,7 @@
             "type": ["string", "null"]
           },
           "supporting_source_url": {
-            "type": ["string", "null"],
-            "format": "uri"
+            "type": ["string", "null"]
           },
           "corrected_claim": {
             "type": ["string", "null"]

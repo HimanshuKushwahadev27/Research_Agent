@@ -4,10 +4,12 @@ import com.emi.research_agent.tools.config.ToolClientProperties;
 import com.emi.research_agent.safety.WebContentPrompt;
 import com.emi.research_agent.tools.dto.request.LlmRequest;
 import com.emi.research_agent.tools.llm.LlmClient;
+import com.emi.research_agent.trace.SecretRedactor;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
@@ -24,6 +26,7 @@ import java.util.UUID;
  * Uses the independent Groq model to assess claims against cited source passages.
  */
 @Service
+@Slf4j
 public class GroqClaimVerifier implements ClaimVerifier {
     private static final String SYSTEM_PROMPT = WebContentPrompt.SYSTEM_RULE + "\n\n" + """
             You are an independent factual claim verifier. Evaluate each claim only against the source
@@ -45,17 +48,20 @@ public class GroqClaimVerifier implements ClaimVerifier {
     private final ObjectMapper objectMapper;
     private final ToolClientProperties toolProperties;
     private final Resource schemaResource;
+    private final SecretRedactor secretRedactor;
 
     public GroqClaimVerifier(
             @Qualifier("groqLlmClient") LlmClient groqLlmClient,
             ObjectMapper objectMapper,
             ToolClientProperties toolProperties,
-            @Value("classpath:schema/claim-verification.schema.json") Resource schemaResource
+            @Value("classpath:schema/claim-verification.schema.json") Resource schemaResource,
+            SecretRedactor secretRedactor
     ) {
         this.groqLlmClient = groqLlmClient;
         this.objectMapper = objectMapper;
         this.toolProperties = toolProperties;
         this.schemaResource = schemaResource;
+        this.secretRedactor = secretRedactor;
     }
 
     @Override
@@ -136,6 +142,8 @@ public class GroqClaimVerifier implements ClaimVerifier {
                             .orElseThrow())
                     .toList();
         } catch (IOException | IllegalArgumentException exception) {
+            log.warn("Groq verification response JSON parse/validation error: {}",
+                    secretRedactor.redact(exception.getMessage()));
             throw new LlmClient.ProviderException("Groq returned an invalid claim verification response", false,
                     exception);
         }

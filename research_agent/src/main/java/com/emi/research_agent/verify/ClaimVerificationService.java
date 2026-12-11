@@ -1,11 +1,13 @@
 package com.emi.research_agent.verify;
 
 import com.emi.research_agent.assemble.Brief;
+import com.emi.research_agent.budget.RunBudgetLimitException;
 import com.emi.research_agent.extract.AtomicClaim;
 import com.emi.research_agent.extract.ClaimExtractionResult;
 import com.emi.research_agent.research.ResearchProgressEvent;
 import com.emi.research_agent.research.ResearchProgressPublisher;
 import com.emi.research_agent.store.ResearchStore;
+import com.emi.research_agent.trace.SecretRedactor;
 import com.emi.research_agent.tools.common.Clock;
 import com.emi.research_agent.tools.config.ToolClientProperties;
 import com.emi.research_agent.tools.llm.LlmClient;
@@ -13,6 +15,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -23,22 +26,30 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Verifies extracted claims against their cached cited pages before they can enter a brief.
  */
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class ClaimVerificationService {
-    private static final String STEP_TYPE = "CLAIM_VERIFICATION_V1";
+    private static final String STEP_TYPE = "CLAIM_VERIFICATION_V2";
+    private static final int MAX_CLAIMS_PER_RUN = 40;
     private static final int MAX_CLAIMS_PER_BATCH = 5;
-    private static final int PASSAGE_CONTEXT_CHARS = 800;
+    private static final int MAX_BATCH_PROMPT_CHARS = 7200;
+    private static final int FIXED_PROMPT_ESTIMATE_CHARS = 2500;
+    private static final int PASSAGE_CONTEXT_CHARS = 400;
 
     private final ClaimVerifier claimVerifier;
     private final ResearchStore researchStore;
@@ -46,12 +57,19 @@ public class ClaimVerificationService {
     private final Clock clock;
     private final ResearchProgressPublisher progressPublisher;
     private final ToolClientProperties toolProperties;
+    private final SecretRedactor secretRedactor;
 
     public ClaimVerificationResult verify(UUID runId, ClaimExtractionResult extraction) {
         List<AtomicClaim> claims = extraction.claims();
+        List<AtomicClaim> selectedClaims = prioritizeClaims(claims);
+        Set<String> selectedIds = selectedClaims.stream().map(AtomicClaim::id)
+                .collect(java.util.stream.Collectors.toSet());
+        List<AtomicClaim> limitedClaims = claims.stream()
+                .filter(claim -> !selectedIds.contains(claim.id()))
+                .toList();
         Map<String, PreparedClaim> preparedById = new LinkedHashMap<>();
         Map<String, String> rejectedInputs = new LinkedHashMap<>();
-        for (AtomicClaim claim : claims) {
+        for (AtomicClaim claim : selectedClaims) {
             if (preparedById.containsKey(claim.id()) || rejectedInputs.containsKey(claim.id())) {
                 throw new IllegalArgumentException("claim IDs must be unique within a verification batch");
             }
@@ -89,9 +107,11 @@ public class ClaimVerificationService {
                     false));
         });
 
+        long verificationStartedNanos = System.nanoTime();
         BatchResults initialResults = verifyBatches(runId, preparedById.values().stream().toList(), "INITIAL");
         Map<String, PreparedClaim> claimsToRewrite = new LinkedHashMap<>();
-        int verificationFailures = initialResults.failedClaimIds().size();
+        Set<String> failedClaimIds = new LinkedHashSet<>(initialResults.failedClaimIds());
+        Map<String, String> failureReasons = new LinkedHashMap<>(initialResults.failureReasons());
 
         for (PreparedClaim prepared : preparedById.values()) {
             ClaimVerifier.Assessment assessment = initialResults.assessments().get(prepared.claim().id());
@@ -130,20 +150,12 @@ public class ClaimVerificationService {
 
         BatchResults rewriteResults = verifyBatches(
                 runId, claimsToRewrite.values().stream().toList(), "REWRITE");
-        verificationFailures += rewriteResults.failedClaimIds().size();
+        failedClaimIds.addAll(rewriteResults.failedClaimIds());
+        failureReasons.putAll(rewriteResults.failureReasons());
         for (PreparedClaim corrected : claimsToRewrite.values()) {
             ClaimVerifier.Assessment assessment = rewriteResults.assessments().get(corrected.claim().id());
             if (assessment == null) {
-                finalized.put(corrected.claim().id(), new FinalizedClaim(
-                        toBriefClaim(
-                                corrected.claim(),
-                                corrected.text(),
-                                corrected.sourceMetadata(),
-                                Brief.VerificationStatus.PARTIALLY_SUPPORTED,
-                                Brief.VerificationMethod.LLM,
-                                "The rewritten claim could not be re-verified and was omitted."),
-                        null,
-                        false));
+                finalized.put(corrected.claim().id(), pendingAfterFailure(corrected));
                 continue;
             }
             if (assessment.verdict() == ClaimVerifier.Verdict.SUPPORTED) {
@@ -158,6 +170,9 @@ public class ClaimVerificationService {
                     verificationStatus(assessment.verdict()),
                     assessment.rationale()));
         }
+        for (AtomicClaim limited : limitedClaims) {
+            finalized.put(limited.id(), pendingDueToLimit(limited));
+        }
 
         List<Brief.Claim> verifiedClaims = claims.stream()
                 .map(AtomicClaim::id)
@@ -169,9 +184,16 @@ public class ClaimVerificationService {
         int unsupportedInFinal = (int) verifiedClaims.stream()
                 .filter(claim -> claim.verification().status() != Brief.VerificationStatus.SUPPORTED)
                 .count();
-        int removedCount = claims.size() - verifiedClaims.size();
+        int unverifiedCount = failedClaimIds.size() + limitedClaims.size();
+        int removedCount = (int) finalized.entrySet().stream()
+                .filter(entry -> !failedClaimIds.contains(entry.getKey())
+                        && limitedClaims.stream().noneMatch(claim -> claim.id().equals(entry.getKey())))
+                .filter(entry -> entry.getValue().verifiedClaim() == null)
+                .count();
+        String unverifiedReason = unverifiedReason(limitedClaims, failedClaimIds, failureReasons);
+        int verificationCalls = initialResults.calls() + rewriteResults.calls();
         var result = new ClaimVerificationResult(
-                verificationFailures == 0
+                unverifiedCount == 0
                         ? ClaimVerificationResult.Status.COMPLETE
                         : ClaimVerificationResult.Status.PARTIAL,
                 verifiedClaims,
@@ -180,11 +202,13 @@ public class ClaimVerificationService {
                         verifiedClaims.size(),
                         correctedCount,
                         removedCount,
-                        unsupportedInFinal),
-                verificationFailures);
+                        unsupportedInFinal,
+                        unverifiedCount),
+                failedClaimIds.size(),
+                unverifiedReason);
 
         persistClaims(runId, claims, finalized);
-        if (verificationFailures == 0) {
+        if (unverifiedCount == 0) {
             saveCheckpoint(runId, finalStepKey, inputHash, result);
         }
         publish(
@@ -194,7 +218,19 @@ public class ClaimVerificationService {
                         : "CLAIM_VERIFICATION_PARTIAL",
                 0,
                 "Verified " + result.statistics().supported() + " of " + claims.size()
-                        + " claims; removed " + result.statistics().removed() + ".");
+                        + " claims; removed " + result.statistics().removed()
+                        + "; unverified " + result.statistics().unverified() + ".");
+        log.info("Verification counts run={} elapsedMs={} calls={} claimsExtracted={} submitted={} "
+                        + "supported={} removed={} unverified={} providerFailures={}",
+                runId,
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verificationStartedNanos),
+                verificationCalls,
+                result.statistics().total(),
+                selectedClaims.size(),
+                result.statistics().supported(),
+                result.statistics().removed(),
+                result.statistics().unverified(),
+                result.verificationFailures());
         return result;
     }
 
@@ -216,12 +252,10 @@ public class ClaimVerificationService {
             return Optional.empty();
         }
         return researchStore.findPagesByRunAndUrl(runId, source.url()).stream()
-                .filter(page -> page.pageText() != null
-                        && source.evidenceEnd() <= page.pageText().length()
-                        && page.pageText().substring(source.evidenceStart(), source.evidenceEnd())
-                                .equals(source.evidenceQuote()))
-                .min(Comparator.comparingLong(page -> retrievalDistance(page, source)))
-                .map(page -> preparedSource(source, page, source.evidenceStart(), source.evidenceEnd()));
+                .map(page -> EvidenceQuoteLocator.locate(page.pageText(), source)
+                        .map(range -> preparedSource(source, page, range.start(), range.end())))
+                .flatMap(Optional::stream)
+                .min(Comparator.comparingLong(page -> retrievalDistance(page.page(), source)));
     }
 
     private long retrievalDistance(ResearchStore.PageRecord page, Brief.Source source) {
@@ -244,30 +278,144 @@ public class ClaimVerificationService {
 
     private BatchResults verifyBatches(UUID runId, List<PreparedClaim> claims, String phase) {
         Map<String, ClaimVerifier.Assessment> assessments = new LinkedHashMap<>();
-        List<String> failedClaimIds = new ArrayList<>();
-        for (int offset = 0, batchNumber = 1; offset < claims.size();
-             offset += MAX_CLAIMS_PER_BATCH, batchNumber++) {
-            List<PreparedClaim> batch = claims.subList(
-                    offset, Math.min(offset + MAX_CLAIMS_PER_BATCH, claims.size()));
+        Set<String> failedClaimIds = new LinkedHashSet<>();
+        Map<String, String> failureReasons = new LinkedHashMap<>();
+        List<List<PreparedClaim>> batches = verificationBatches(claims);
+        int calls = 0;
+        for (int batchIndex = 0; batchIndex < batches.size(); batchIndex++) {
+            int batchNumber = batchIndex + 1;
+            List<PreparedClaim> batch = batches.get(batchIndex);
             List<ClaimVerifier.VerificationInput> inputs = batch.stream()
                     .map(this::verificationInput)
                     .toList();
             publish(runId, "CLAIM_VERIFICATION_BATCH_STARTED", batchNumber,
                     phase + " verification batch " + batchNumber + " of "
-                            + ((claims.size() + MAX_CLAIMS_PER_BATCH - 1) / MAX_CLAIMS_PER_BATCH) + ".");
+                            + batches.size() + ".");
             try {
+                calls++;
                 List<ClaimVerifier.Assessment> batchAssessments = loadOrVerifyBatch(
                         runId, phase, batchNumber, inputs);
                 batchAssessments.forEach(assessment -> assessments.put(assessment.claimId(), assessment));
                 publish(runId, "CLAIM_VERIFICATION_BATCH_COMPLETED", batchNumber,
                         phase + " verification batch " + batchNumber + " completed.");
             } catch (LlmClient.ProviderException exception) {
-                batch.forEach(claim -> failedClaimIds.add(claim.claim().id()));
+                String detail = secretRedactor.redact(exception.getMessage());
+                markUnverified(batch, detail, failedClaimIds, failureReasons);
+                log.warn("Groq verification failed run={} phase={} batch={} claims={} status={} detail={}",
+                        runId, phase, batchNumber, batch.size(), exception.statusCode(), detail);
                 publish(runId, "CLAIM_VERIFICATION_BATCH_FAILED", batchNumber,
-                        phase + " verification batch " + batchNumber + " failed: " + exception.getMessage());
+                        phase + " verification batch " + batchNumber + " failed: " + detail);
+                if (exception instanceof RunBudgetLimitException) {
+                    for (int remaining = batchIndex + 1; remaining < batches.size(); remaining++) {
+                        markUnverified(
+                                batches.get(remaining),
+                                detail,
+                                failedClaimIds,
+                                failureReasons);
+                    }
+                    break;
+                }
             }
         }
-        return new BatchResults(assessments, failedClaimIds);
+        return new BatchResults(assessments, List.copyOf(failedClaimIds), failureReasons, calls);
+    }
+
+    private List<AtomicClaim> prioritizeClaims(List<AtomicClaim> claims) {
+        Map<Brief.SectionKey, List<AtomicClaim>> bySection = new LinkedHashMap<>();
+        for (Brief.SectionKey section : Brief.SectionKey.values()) {
+            bySection.put(section, new ArrayList<>());
+        }
+        claims.forEach(claim -> bySection.get(claim.section()).add(claim));
+
+        List<AtomicClaim> selected = new ArrayList<>();
+        while (selected.size() < MAX_CLAIMS_PER_RUN) {
+            boolean added = false;
+            Set<String> sourcesThisPass = new HashSet<>();
+            for (Brief.SectionKey section : Brief.SectionKey.values()) {
+                List<AtomicClaim> candidates = bySection.get(section);
+                int index = 0;
+                while (index < candidates.size()
+                        && sourcesThisPass.contains(primarySource(candidates.get(index)))) {
+                    index++;
+                }
+                if (index == candidates.size()) {
+                    continue;
+                }
+                AtomicClaim claim = candidates.remove(index);
+                selected.add(claim);
+                sourcesThisPass.add(primarySource(claim));
+                added = true;
+                if (selected.size() == MAX_CLAIMS_PER_RUN) {
+                    break;
+                }
+            }
+            if (!added) {
+                break;
+            }
+        }
+        return List.copyOf(selected);
+    }
+
+    private String primarySource(AtomicClaim claim) {
+        return claim.sources().isEmpty() ? "" : claim.sources().getFirst().url();
+    }
+
+    private List<List<PreparedClaim>> verificationBatches(List<PreparedClaim> claims) {
+        List<List<PreparedClaim>> batches = new ArrayList<>();
+        List<PreparedClaim> batch = new ArrayList<>();
+        int estimatedChars = FIXED_PROMPT_ESTIMATE_CHARS;
+        for (PreparedClaim claim : claims) {
+            int claimChars = estimateClaimChars(claim);
+            if (!batch.isEmpty()
+                    && (batch.size() >= MAX_CLAIMS_PER_BATCH
+                    || estimatedChars + claimChars > MAX_BATCH_PROMPT_CHARS)) {
+                batches.add(List.copyOf(batch));
+                batch.clear();
+                estimatedChars = FIXED_PROMPT_ESTIMATE_CHARS;
+            }
+            batch.add(claim);
+            estimatedChars += claimChars;
+        }
+        if (!batch.isEmpty()) {
+            batches.add(List.copyOf(batch));
+        }
+        return List.copyOf(batches);
+    }
+
+    private int estimateClaimChars(PreparedClaim claim) {
+        return 250 + claim.text().length()
+                + claim.preparedSources().stream().mapToInt(source -> source.passageText().length()).sum();
+    }
+
+    private void markUnverified(
+            List<PreparedClaim> claims,
+            String reason,
+            Set<String> failedClaimIds,
+            Map<String, String> failureReasons
+    ) {
+        for (PreparedClaim claim : claims) {
+            failedClaimIds.add(claim.claim().id());
+            failureReasons.putIfAbsent(claim.claim().id(), reason);
+        }
+    }
+
+    private String unverifiedReason(
+            List<AtomicClaim> limitedClaims,
+            Set<String> failedClaimIds,
+            Map<String, String> failureReasons
+    ) {
+        List<String> reasons = new ArrayList<>();
+        if (!limitedClaims.isEmpty()) {
+            reasons.add("Verification cap: " + limitedClaims.size()
+                    + " lower-priority or less source-diverse claim(s) were not submitted.");
+        }
+        if (!failedClaimIds.isEmpty()) {
+            String detail = failureReasons.values().stream().findFirst()
+                    .map(secretRedactor::redact)
+                    .orElse("provider or time limit");
+            reasons.add("Verification failed (" + detail + "); affected claims were omitted.");
+        }
+        return reasons.isEmpty() ? null : String.join(" ", reasons);
     }
 
     private List<ClaimVerifier.Assessment> loadOrVerifyBatch(
@@ -442,6 +590,19 @@ public class ClaimVerificationService {
                 false);
     }
 
+    private FinalizedClaim pendingDueToLimit(AtomicClaim claim) {
+                return new FinalizedClaim(
+                        toBriefClaim(
+                                claim,
+                                claim.text(),
+                                claim.sources(),
+                                Brief.VerificationStatus.PENDING,
+                                Brief.VerificationMethod.NONE,
+                                "Verification limit reached; claim omitted from the verified output."),
+                        null,
+                        false);
+    }
+
     private Brief.Claim toBriefClaim(
             AtomicClaim claim,
             String text,
@@ -576,7 +737,9 @@ public class ClaimVerificationService {
 
     private record BatchResults(
             Map<String, ClaimVerifier.Assessment> assessments,
-            List<String> failedClaimIds
+            List<String> failedClaimIds,
+            Map<String, String> failureReasons,
+            int calls
     ) {
     }
 

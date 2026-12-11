@@ -322,7 +322,12 @@
         "elapsed_seconds",
         "searches",
         "pages_fetched",
-        "pages_failed"
+        "pages_failed",
+        "claims_extracted",
+        "claims_supported",
+        "claims_removed",
+        "claims_unverified",
+        "verification_failure_reason"
       ],
       "properties": {
         "input_tokens": {
@@ -352,6 +357,28 @@
         "pages_failed": {
           "type": "integer",
           "minimum": 0
+        },
+        "claims_extracted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "claims_supported": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "claims_removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "claims_unverified": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verification_failure_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

@@ -56,7 +56,7 @@ public class BriefAssembler {
                 resolvedEntity(request.identification().resolvedEntity()),
                 briefStatus,
                 request.limits(),
-                usage(request.usage(), request.research()),
+                usage(request.usage(), request.research(), request.extraction(), request.verification()),
                 sections);
 
         List<String> validationErrors = schemaValidator.validate(brief);
@@ -205,7 +205,12 @@ public class BriefAssembler {
                 == com.emi.research_agent.extract.ClaimExtractionResult.Status.PARTIAL) {
             reasons.add("Some research notes or claims could not be extracted.");
         }
-        if (request.verification().status() == ClaimVerificationResult.Status.PARTIAL
+        if (request.verification().statistics().unverified() > 0) {
+            reasons.add(request.verification().statistics().unverified()
+                    + " claim(s) could not be verified and were omitted."
+                    + (request.verification().unverifiedReason() == null
+                            ? "" : " " + request.verification().unverifiedReason()));
+        } else if (request.verification().status() == ClaimVerificationResult.Status.PARTIAL
                 || request.verification().verificationFailures() > 0) {
             reasons.add("Some claims could not be verified and were omitted.");
         }
@@ -245,7 +250,12 @@ public class BriefAssembler {
                 identity.selectionReason());
     }
 
-    private Brief.Usage usage(Brief.Usage usage, com.emi.research_agent.research.ResearchLoopResult research) {
+    private Brief.Usage usage(
+            Brief.Usage usage,
+            com.emi.research_agent.research.ResearchLoopResult research,
+            com.emi.research_agent.extract.ClaimExtractionResult extraction,
+            ClaimVerificationResult verification
+    ) {
         return new Brief.Usage(
                 usage.inputTokens(),
                 usage.outputTokens(),
@@ -253,7 +263,12 @@ public class BriefAssembler {
                 usage.elapsedSeconds(),
                 research.searches(),
                 research.pagesFetched(),
-                research.pagesFailed());
+                research.pagesFailed(),
+                extraction.claims().size(),
+                verification.statistics().supported(),
+                verification.statistics().removed(),
+                verification.statistics().unverified(),
+                verification.unverifiedReason());
     }
 
     private String toJson(Brief brief) {

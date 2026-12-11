@@ -52,8 +52,25 @@ public record Brief(
             double elapsedSeconds,
             int searches,
             int pagesFetched,
-            int pagesFailed
+            int pagesFailed,
+            int claimsExtracted,
+            int claimsSupported,
+            int claimsRemoved,
+            int claimsUnverified,
+            String verificationFailureReason
     ) {
+        public Usage(
+                long inputTokens,
+                long outputTokens,
+                BigDecimal estimatedCostUsd,
+                double elapsedSeconds,
+                int searches,
+                int pagesFetched,
+                int pagesFailed
+        ) {
+            this(inputTokens, outputTokens, estimatedCostUsd, elapsedSeconds, searches, pagesFetched, pagesFailed,
+                    0, 0, 0, 0, null);
+        }
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

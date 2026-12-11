@@ -38,7 +38,9 @@ public class EvalReportWriter {
         var csv = new StringBuilder();
         csv.append("id,company_name,category,holdout,expected_outcome,run_id,actual_state,actual_status,")
                 .append("outcome_matched,total_claims_in_final,supported_claims_by_judge,")
-                .append("unsupported_claims_in_final,supported_claim_share,sections_covered,section_coverage,")
+                .append("unsupported_claims_in_final,judge_not_checked_claims,judge_sampled_claims,")
+                .append("judge_missing_passage_claims,")
+                .append("judge_provider_failures,judge_budget_failures,supported_claim_share,sections_covered,section_coverage,")
                 .append("input_tokens,output_tokens,estimated_cost_usd,elapsed_seconds,conflicts_detected,")
                 .append("pages_fetched,pages_failed,failed_page_rate,not_found_correct,disambiguation_correct,error\n");
         for (EvalMetrics.CaseResult row : cases) {
@@ -54,6 +56,11 @@ public class EvalReportWriter {
                     .append(row.totalClaimsInFinal()).append(',')
                     .append(row.supportedClaimsByJudge()).append(',')
                     .append(row.unsupportedClaimsInFinal()).append(',')
+                    .append(row.judgeNotCheckedClaims()).append(',')
+                    .append(row.judgeSampledClaims()).append(',')
+                    .append(row.judgeMissingPassageClaims()).append(',')
+                    .append(row.judgeProviderFailures()).append(',')
+                    .append(row.judgeBudgetFailures()).append(',')
                     .append(formatRate(row.supportedClaimShare())).append(',')
                     .append(row.sectionsCovered()).append(',')
                     .append(String.format(Locale.ROOT, "%.4f", row.sectionCoverage())).append(',')
@@ -82,7 +89,7 @@ public class EvalReportWriter {
         appendAggregateTable(md, "Hold-Out Set Metrics", report.summary().holdoutOnly());
 
         md.append("## Per-Company Results\n\n")
-                .append("| ID | Company | Category | Holdout | Expected | Actual State | Match | Claims (Supp/Total) | Coverage | Cost (USD) | Time (s) | Conflicts | Failed Page Rate |\n")
+                .append("| ID | Company | Category | Holdout | Expected | Actual State | Match | Judge (Supp/Checked; Sampled; Not checked) | Coverage | Cost (USD) | Time (s) | Conflicts | Failed Page Rate |\n")
                 .append("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         for (EvalMetrics.CaseResult row : report.cases()) {
             md.append("| ").append(escapeMd(row.id()))
@@ -92,7 +99,10 @@ public class EvalReportWriter {
                     .append(" | ").append(row.expectedOutcome())
                     .append(" | ").append(row.actualState())
                     .append(" | ").append(row.outcomeMatched() ? "PASS" : "FAIL")
-                    .append(" | ").append(row.supportedClaimsByJudge()).append("/").append(row.totalClaimsInFinal())
+                    .append(" | ").append(row.supportedClaimsByJudge()).append("/")
+                    .append(row.supportedClaimsByJudge() + row.unsupportedClaimsInFinal())
+                    .append("; ").append(row.judgeSampledClaims())
+                    .append("; ").append(row.judgeNotCheckedClaims())
                     .append(" | ").append(row.sectionsCovered()).append("/8 (")
                     .append(formatPercent(row.sectionCoverage())).append(")")
                     .append(" | $").append(formatUsd(row.estimatedCostUsd()))
@@ -109,8 +119,15 @@ public class EvalReportWriter {
                 .append("| Metric | Value |\n|---|---|\n")
                 .append("| Cases evaluated | ").append(agg.totalCases()).append(" |\n")
                 .append("| Expected outcome match | ").append(agg.outcomeMatches()).append("/").append(agg.totalCases()).append(" |\n")
-                .append("| Supported claim share (independent re-check) | ").append(formatPercentOrNa(agg.supportedClaimShare())).append(" (").append(agg.supportedClaimsByJudge()).append("/").append(agg.totalClaimsInFinal()).append(") |\n")
-                .append("| Unsupported claims in final briefs | ").append(agg.unsupportedClaimsInFinal()).append(" |\n")
+                .append("| Supported claim share (independent re-check) | ").append(formatPercentOrNa(agg.supportedClaimShare())).append(" (")
+                .append(agg.supportedClaimsByJudge()).append("/")
+                .append(agg.supportedClaimsByJudge() + agg.unsupportedClaimsInFinal()).append(" checked) |\n")
+                .append("| Claims explicitly rejected by independent judge | ").append(agg.unsupportedClaimsInFinal()).append(" |\n")
+                .append("| Claims not checked by independent judge | ").append(agg.judgeNotCheckedClaims()).append(" |\n")
+                .append("| Claims sampled by independent judge | ").append(agg.judgeSampledClaims()).append(" |\n")
+                .append("| Claims without a matching stored passage | ").append(agg.judgeMissingPassageClaims()).append(" |\n")
+                .append("| Independent judge provider failures | ").append(agg.judgeProviderFailures()).append(" |\n")
+                .append("| Independent judge budget failures | ").append(agg.judgeBudgetFailures()).append(" |\n")
                 .append("| Average section coverage | ").append(formatPercent(agg.averageSectionCoverage())).append(" |\n")
                 .append("| Average cost per brief | $").append(formatUsd(agg.averageCostPerBriefUsd())).append(" |\n")
                 .append("| Average time per brief | ").append(String.format(Locale.ROOT, "%.2fs", agg.averageTimePerBriefSeconds())).append(" |\n")

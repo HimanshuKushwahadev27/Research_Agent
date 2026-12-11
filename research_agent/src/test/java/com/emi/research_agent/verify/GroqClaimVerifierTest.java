@@ -5,6 +5,7 @@ import com.emi.research_agent.safety.WebContentPrompt;
 import com.emi.research_agent.tools.dto.request.LlmRequest;
 import com.emi.research_agent.tools.dto.response.LlmResponse;
 import com.emi.research_agent.tools.llm.LlmClient;
+import com.emi.research_agent.trace.SecretRedactor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -65,6 +66,10 @@ class GroqClaimVerifierTest {
         assertThat(request.userPrompt()).doesNotContain("generator reasoning");
         assertThat(request.jsonSchema().path("required").toString())
                 .contains("assessments");
+        assertThat(request.jsonSchema()
+                .at("/properties/assessments/items/properties/supporting_source_url")
+                .has("format"))
+                .isFalse();
     }
 
     @Test
@@ -108,6 +113,7 @@ class GroqClaimVerifierTest {
                 client,
                 new ObjectMapper(),
                 properties,
-                new ClassPathResource("schema/claim-verification.schema.json"));
+                new ClassPathResource("schema/claim-verification.schema.json"),
+                new SecretRedactor());
     }
 }

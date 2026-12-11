@@ -155,6 +155,49 @@ class BriefAssemblerTest {
     }
 
     @Test
+    void reportsTimeFailureAndUnverifiedClaimsInPartialBriefStatistics() throws Exception {
+        Brief.Claim supported = verifiedClaim(
+                "claim-supported",
+                Brief.SectionKey.OVERVIEW,
+                "Acme makes industrial sensors.",
+                source("https://acme.example/products", "Acme makes industrial sensors.", RUN_DATE.minusDays(2)),
+                null);
+        Brief.Claim pending = new Brief.Claim(
+                "claim-pending",
+                "Acme employs 100 people.",
+                List.of(source("https://acme.example/team", "Acme employs 100 people.", RUN_DATE.minusDays(1))),
+                new Brief.Verification(Brief.VerificationStatus.PENDING, Brief.VerificationMethod.LLM,
+                        "Verification failed; claim omitted."),
+                null);
+        var stats = new ClaimVerificationResult.Statistics(2, 1, 0, 0, 0, 1);
+        var verification = new ClaimVerificationResult(
+                ClaimVerificationResult.Status.PARTIAL,
+                List.of(supported, pending),
+                stats,
+                1,
+                "Run time limit reached; affected claims were omitted.");
+
+        var result = assembler.assemble(request(
+                resolvedIdentification(),
+                ResearchLoopResult.Status.COMPLETE,
+                ClaimExtractionResult.Status.COMPLETE,
+                verification));
+
+        JsonNode usage = objectMapper.readTree(result.json()).path("usage");
+        assertThat(usage.path("claims_extracted").asInt()).isEqualTo(2);
+        assertThat(usage.path("claims_supported").asInt()).isEqualTo(1);
+        assertThat(usage.path("claims_removed").asInt()).isZero();
+        assertThat(usage.path("claims_unverified").asInt()).isEqualTo(1);
+        assertThat(result.explanation())
+                .contains("1 claim(s) could not be verified and were omitted")
+                .contains("Run time limit reached");
+        assertThat(result.markdown())
+                .contains("1 unverified and omitted")
+                .contains("Run time limit reached")
+                .doesNotContain("Acme employs 100 people.");
+    }
+
+    @Test
     void returnsNoBriefForUnresolvedIdentity() {
         var result = assembler.assemble(request(
                 new CompanyIdentificationResult(

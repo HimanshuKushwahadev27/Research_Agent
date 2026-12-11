@@ -3,8 +3,10 @@ package com.emi.research_agent.verify;
 import com.emi.research_agent.assemble.Brief;
 import com.emi.research_agent.extract.AtomicClaim;
 import com.emi.research_agent.extract.ClaimExtractionResult;
+import com.emi.research_agent.budget.RunBudgetLimitException;
 import com.emi.research_agent.research.ResearchProgressPublisher;
 import com.emi.research_agent.store.ResearchStore;
+import com.emi.research_agent.trace.SecretRedactor;
 import com.emi.research_agent.tools.config.ToolClientProperties;
 import com.emi.research_agent.tools.llm.LlmClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -16,6 +18,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -25,6 +28,7 @@ import static org.mockito.Mockito.*;
 
 class ClaimVerificationServiceTest {
     private static final Instant RETRIEVED_AT = Instant.parse("2026-06-15T00:00:00Z");
+    private static final String EVIDENCE = "Acme manufactures industrial sensors.";
     private static final String PAGE_URL = "https://acme.example/products";
     private static final String PAGE_TEXT =
             "Acme manufactures industrial sensors. It has 100 employees.";
@@ -154,6 +158,114 @@ class ClaimVerificationServiceTest {
         assertThat(result.claims()).isEmpty();
         assertThat(result.verificationFailures()).isEqualTo(1);
         assertThat(result.statistics().unsupportedInFinal()).isZero();
+        assertThat(result.statistics().removed()).isZero();
+        assertThat(result.statistics().unverified()).isEqualTo(1);
+        assertThat(result.unverifiedReason()).contains("Groq unavailable");
+    }
+
+    @Test
+    void marksTimeLimitedAndUnattemptedVerificationBatchesUnverified() {
+        UUID runId = UUID.randomUUID();
+        var store = storeWithPages(runId, page(runId, PAGE_URL, PAGE_TEXT));
+        var verifier = mock(ClaimVerifier.class);
+        when(verifier.verifyBatch(eq(runId), anyList()))
+                .thenThrow(new RunBudgetLimitException(RunBudgetLimitException.Limit.TIME));
+        AtomicClaim[] claims = java.util.stream.IntStream.range(0, 6)
+                .mapToObj(index -> claim(runId, "Acme claim " + index + ".", "Acme manufactures industrial sensors."))
+                .toArray(AtomicClaim[]::new);
+
+        var result = service(verifier, store).verify(runId, extraction(claims));
+
+        assertThat(result.statistics().total()).isEqualTo(6);
+        assertThat(result.statistics().removed()).isZero();
+        assertThat(result.statistics().unverified()).isEqualTo(6);
+        assertThat(result.verificationFailures()).isEqualTo(6);
+        assertThat(result.unverifiedReason()).contains("Run time limit reached");
+        verify(verifier, times(1)).verifyBatch(eq(runId), anyList());
+    }
+
+    @Test
+    void marksPartialRewriteFailureUnverifiedRatherThanRemoved() {
+        UUID runId = UUID.randomUUID();
+        var store = storeWithPages(runId, page(runId, PAGE_URL, PAGE_TEXT));
+        var verifier = mock(ClaimVerifier.class);
+        when(verifier.verifyBatch(eq(runId), anyList()))
+                .thenAnswer(invocation -> {
+                    List<ClaimVerifier.VerificationInput> inputs = invocation.getArgument(1);
+                    return List.of(assessment(inputs.getFirst(), ClaimVerifier.Verdict.PARTIALLY_SUPPORTED,
+                            "has 100 employees.", "Acme employs 100 people."));
+                })
+                .thenThrow(new RunBudgetLimitException(RunBudgetLimitException.Limit.TIME));
+
+        var result = service(verifier, store).verify(runId, extraction(
+                claim(runId, "Acme employs 1000 people.", "has 100 employees.")));
+
+        assertThat(result.statistics().removed()).isZero();
+        assertThat(result.statistics().unverified()).isEqualTo(1);
+        assertThat(result.claims()).isEmpty();
+    }
+
+    @Test
+    void capsVerificationAtFortyClaimsAndKeepsBatchesUnderEstimatedTokenLimit() {
+        UUID runId = UUID.randomUUID();
+        List<AtomicClaim> claims = new ArrayList<>();
+        List<ResearchStore.PageRecord> pages = new ArrayList<>();
+        Map<String, Brief.SectionKey> sectionById = new java.util.HashMap<>();
+        String longPageText = "x".repeat(900) + EVIDENCE + "y".repeat(900);
+        int evidenceStart = 900;
+        for (int i = 0; i < 45; i++) {
+            Brief.SectionKey section = Brief.SectionKey.values()[i % Brief.SectionKey.values().length];
+            String url = "https://acme.example/source/" + i;
+            pages.add(page(runId, url, longPageText));
+            Brief.Source source = new Brief.Source(
+                    url,
+                    "Source " + i,
+                    "acme.example",
+                    LocalDate.parse("2026-06-01"),
+                    RETRIEVED_AT,
+                    EVIDENCE,
+                    evidenceStart,
+                    evidenceStart + EVIDENCE.length());
+            String id = UUID.nameUUIDFromBytes((runId + "claim-" + i).getBytes()).toString();
+            claims.add(new AtomicClaim(
+                    id, section, "Claim " + i + " about Acme.", List.of(source)));
+            sectionById.put(id, section);
+        }
+        var store = storeWithPages(runId, pages.toArray(ResearchStore.PageRecord[]::new));
+        var verifier = mock(ClaimVerifier.class);
+        var verifiedBatches = new ArrayList<List<ClaimVerifier.VerificationInput>>();
+        when(verifier.verifyBatch(eq(runId), anyList())).thenAnswer(invocation -> {
+            List<ClaimVerifier.VerificationInput> inputs = invocation.getArgument(1);
+            verifiedBatches.add(inputs);
+            return inputs.stream().map(input -> assessment(
+                    input,
+                    ClaimVerifier.Verdict.SUPPORTED,
+                    EVIDENCE,
+                    null)).toList();
+        });
+
+        var result = service(verifier, store).verify(runId,
+                new ClaimExtractionResult(ClaimExtractionResult.Status.COMPLETE, claims, 45, 0, 0, 0));
+
+        assertThat(result.statistics().total()).isEqualTo(45);
+        assertThat(result.statistics().supported()).isEqualTo(40);
+        assertThat(result.statistics().removed()).isZero();
+        assertThat(result.statistics().unverified()).isEqualTo(5);
+        assertThat(result.unverifiedReason()).contains("Verification cap");
+        assertThat(result.claims()).hasSize(40);
+        assertThat(verifiedBatches).allSatisfy(batch -> {
+            assertThat(batch).hasSizeBetween(1, 5);
+            int promptChars = 2500 + batch.stream().mapToInt(input ->
+                    250 + input.claimText().length()
+                            + input.sources().stream().mapToInt(source -> source.text().length()).sum()).sum();
+            assertThat(promptChars).isLessThanOrEqualTo(7200);
+        });
+        assertThat(verifiedBatches.stream()
+                .flatMap(List::stream)
+                .map(ClaimVerifier.VerificationInput::claimId)
+                .map(sectionById::get)
+                .distinct())
+                .containsExactlyInAnyOrder(Brief.SectionKey.values());
     }
 
     @Test
@@ -199,7 +311,8 @@ class ClaimVerificationServiceTest {
                 new ObjectMapper().findAndRegisterModules(),
                 () -> RETRIEVED_AT,
                 mock(ResearchProgressPublisher.class),
-                toolProperties());
+                toolProperties(),
+                new SecretRedactor());
     }
 
     private ToolClientProperties toolProperties() {

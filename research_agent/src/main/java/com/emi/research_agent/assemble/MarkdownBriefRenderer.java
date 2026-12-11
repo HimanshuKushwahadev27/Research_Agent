@@ -184,7 +184,13 @@ public class MarkdownBriefRenderer {
                 .append(verificationStatistics.removed())
                 .append(" removed; unsupported in final: ")
                 .append(unsupportedCount(brief))
-                .append(".\n");
+                .append("; ")
+                .append(verificationStatistics.unverified())
+                .append(" unverified and omitted.");
+        if (usage.verificationFailureReason() != null && !usage.verificationFailureReason().isBlank()) {
+            markdown.append(" Reason: ").append(escape(usage.verificationFailureReason()));
+        }
+        markdown.append("\n");
     }
 
     private int unsupportedCount(Brief brief) {

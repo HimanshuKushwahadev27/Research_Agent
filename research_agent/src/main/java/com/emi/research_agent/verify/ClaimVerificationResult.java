@@ -8,8 +8,18 @@ public record ClaimVerificationResult(
         Status status,
         List<Brief.Claim> claims,
         Statistics statistics,
-        int verificationFailures
+        int verificationFailures,
+        String unverifiedReason
 ) {
+    public ClaimVerificationResult(
+            Status status,
+            List<Brief.Claim> claims,
+            Statistics statistics,
+            int verificationFailures
+    ) {
+        this(status, claims, statistics, verificationFailures, null);
+    }
+
     public ClaimVerificationResult {
         if (status == null || statistics == null || verificationFailures < 0) {
             throw new IllegalArgumentException("claim verification result is invalid");
@@ -27,11 +37,17 @@ public record ClaimVerificationResult(
             int supported,
             int corrected,
             int removed,
-            int unsupportedInFinal
+            int unsupportedInFinal,
+            int unverified
     ) {
+        public Statistics(int total, int supported, int corrected, int removed, int unsupportedInFinal) {
+            this(total, supported, corrected, removed, unsupportedInFinal, 0);
+        }
+
         public Statistics {
             if (total < 0 || supported < 0 || corrected < 0 || removed < 0
-                    || unsupportedInFinal < 0 || supported + removed != total
+                    || unsupportedInFinal < 0 || unverified < 0
+                    || supported + removed + unverified != total
                     || corrected > supported || unsupportedInFinal > supported) {
                 throw new IllegalArgumentException("claim verification statistics are invalid");
             }

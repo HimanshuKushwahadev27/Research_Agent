@@ -1,6 +1,7 @@
 package com.emi.research_agent.eval;
 
 import com.emi.research_agent.assemble.Brief;
+import com.emi.research_agent.budget.BudgetManager;
 import com.emi.research_agent.budget.RunBudgetProperties;
 import com.emi.research_agent.identify.CompanyIdentificationResult;
 import com.emi.research_agent.orchestrator.ResearchRunRequest;
@@ -38,6 +39,7 @@ public class EvaluationRunner {
     private final IndependentClaimJudge independentClaimJudge;
     private final EvalReportWriter reportWriter;
     private final RunBudgetProperties budgetProperties;
+    private final BudgetManager budgetManager;
     private final EvalProperties evalProperties;
     private final ObjectMapper objectMapper;
     private final ResourceLoader resourceLoader;
@@ -49,9 +51,21 @@ public class EvaluationRunner {
                 .toList();
         Brief.Limits limits = resolveLimits();
         List<EvalMetrics.CaseResult> results = new ArrayList<>(cases.size());
+        if (budgetManager.isAnyDailyQuotaExhausted()) {
+            log.warn("Evaluation stopped before starting because a provider daily quota is exhausted; cases={}",
+                    cases.size());
+        }
         for (EvalCase evalCase : cases) {
+            if (budgetManager.isAnyDailyQuotaExhausted()) {
+                break;
+            }
             log.info("Running evaluation case {} ({})", evalCase.id(), evalCase.companyName());
             results.add(runCase(evalCase, limits));
+            if (budgetManager.isAnyDailyQuotaExhausted()) {
+                log.warn("Evaluation stopped early after provider daily quota exhaustion; completedCases={} "
+                                + "remainingCases={}",
+                        results.size(), cases.size() - results.size());
+            }
         }
         EvalMetrics.Report report = new EvalMetrics.Report(summarize(results), results);
         EvalReportWriter.OutputFiles files = reportWriter.writeReports(
@@ -86,6 +100,10 @@ public class EvaluationRunner {
             CompanyIdentificationResult identity = researchRunService.status(runResult.runId()).identity();
             var judge = independentClaimJudge.evaluateBrief(
                     runResult.runId(), brief, evalProperties.independentJudgeEnabled());
+            judge.rationaleExamples().stream().limit(3).forEach(example ->
+                    log.info("Evaluation judge rationale example run={} verdict={} rationale={}",
+                            runResult.runId(), example.supported() ? "SUPPORTED" : "UNSUPPORTED",
+                            example.rationale()));
 
             int sectionsCovered = brief == null ? 0 : (int) brief.sections().stream()
                     .filter(section -> section.status() != Brief.SectionStatus.NOT_FOUND)
@@ -102,9 +120,10 @@ public class EvaluationRunner {
             Double failedPageRate = (pagesFetched + pagesFailed) == 0
                     ? null
                     : (double) pagesFailed / (pagesFetched + pagesFailed);
-            Double supportedShare = judge.totalClaims() == 0
+            int checkedClaims = judge.supportedClaims() + judge.unsupportedClaims();
+            Double supportedShare = checkedClaims == 0
                     ? null
-                    : (double) judge.supportedClaims() / judge.totalClaims();
+                    : (double) judge.supportedClaims() / checkedClaims;
             double elapsedSeconds = usage.elapsedMillis() > 0
                     ? usage.elapsedMillis() / 1000.0
                     : (System.nanoTime() - startedNanos) / 1_000_000_000.0;
@@ -122,6 +141,11 @@ public class EvaluationRunner {
                     judge.totalClaims(),
                     judge.supportedClaims(),
                     judge.unsupportedClaims(),
+                    judge.notCheckedClaims(),
+                    judge.sampledClaims(),
+                    judge.missingPassageClaims(),
+                    judge.providerFailures(),
+                    judge.budgetFailures(),
                     supportedShare,
                     sectionsCovered,
                     (double) sectionsCovered / TOTAL_SECTIONS,
@@ -149,6 +173,11 @@ public class EvaluationRunner {
                     RunState.FAILED,
                     null,
                     false,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
                     0,
                     0,
                     0,
@@ -193,7 +222,13 @@ public class EvaluationRunner {
         int totalClaims = results.stream().mapToInt(EvalMetrics.CaseResult::totalClaimsInFinal).sum();
         int supportedClaims = results.stream().mapToInt(EvalMetrics.CaseResult::supportedClaimsByJudge).sum();
         int unsupportedClaims = results.stream().mapToInt(EvalMetrics.CaseResult::unsupportedClaimsInFinal).sum();
-        Double supportedShare = totalClaims == 0 ? null : (double) supportedClaims / totalClaims;
+        int notCheckedClaims = results.stream().mapToInt(EvalMetrics.CaseResult::judgeNotCheckedClaims).sum();
+        int sampledClaims = results.stream().mapToInt(EvalMetrics.CaseResult::judgeSampledClaims).sum();
+        int missingPassages = results.stream().mapToInt(EvalMetrics.CaseResult::judgeMissingPassageClaims).sum();
+        int judgeProviderFailures = results.stream().mapToInt(EvalMetrics.CaseResult::judgeProviderFailures).sum();
+        int judgeBudgetFailures = results.stream().mapToInt(EvalMetrics.CaseResult::judgeBudgetFailures).sum();
+        int checkedClaims = supportedClaims + unsupportedClaims;
+        Double supportedShare = checkedClaims == 0 ? null : (double) supportedClaims / checkedClaims;
 
         List<EvalMetrics.CaseResult> briefExpectedCases = results.stream()
                 .filter(result -> result.expectedOutcome() == EvalCase.ExpectedOutcome.COMPLETE
@@ -249,6 +284,11 @@ public class EvaluationRunner {
                 totalClaims,
                 supportedClaims,
                 unsupportedClaims,
+                notCheckedClaims,
+                sampledClaims,
+                missingPassages,
+                judgeProviderFailures,
+                judgeBudgetFailures,
                 supportedShare,
                 avgSectionCoverage,
                 avgCostPerBrief,

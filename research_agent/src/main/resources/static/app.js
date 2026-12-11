@@ -316,7 +316,10 @@
       `Usage: ${usage.input_tokens || 0} input / ${usage.output_tokens || 0} output tokens · ` +
       `$${usage.estimated_cost_usd || "0"} · ${usage.elapsed_seconds || 0}s · ` +
       `${usage.searches || 0} searches · ${usage.pages_fetched || 0} pages fetched · ` +
-      `${usage.pages_failed || 0} failed · Verification: ${stats}`,
+      `${usage.pages_failed || 0} failed · Claims: ${usage.claims_extracted || 0} extracted, ` +
+      `${usage.claims_supported || 0} supported, ${usage.claims_removed || 0} removed, ` +
+      `${usage.claims_unverified || 0} unverified · Verification: ${stats}` +
+      (usage.verification_failure_reason ? ` · ${usage.verification_failure_reason}` : ""),
       "usage-footer"));
 
     const links = document.getElementById("brief-links");
