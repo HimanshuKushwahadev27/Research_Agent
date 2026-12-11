@@ -31,9 +31,9 @@ class ResearchNoteExtractorTest {
         var client = mock(LlmClient.class);
         when(client.generateJson(any())).thenReturn(new LlmResponse(
                 """
-                        {"answer_status":"ANSWERED","notes":[
+                        {"chunks":[{"chunk_index":0,"answer_status":"ANSWERED","notes":[
                           {"text":"Acme sells industrial sensors.",
-                           "evidence_quote":"Acme manufactures industrial sensors."}]}
+                           "evidence_quote":"Acme manufactures industrial sensors."}]}]}
                         """,
                 "gemini-test",
                 20,
@@ -90,8 +90,8 @@ class ResearchNoteExtractorTest {
         var client = mock(LlmClient.class);
         when(client.generateJson(any())).thenReturn(new LlmResponse(
                 """
-                        {"answer_status":"ANSWERED","notes":[
-                          {"text":"Acme sells software.","evidence_quote":"Acme sells software."}]}
+                        {"chunks":[{"chunk_index":0,"answer_status":"ANSWERED","notes":[
+                          {"text":"Acme sells software.","evidence_quote":"Acme sells software."}]}]}
                         """,
                 "gemini-test",
                 20,
@@ -111,6 +111,50 @@ class ResearchNoteExtractorTest {
 
         assertThat(result.notes()).isEmpty();
         assertThat(result.status()).isEqualTo(ResearchNoteExtractor.AnswerStatus.UNANSWERABLE);
+    }
+
+    @Test
+    void extractsUpToFourChunksPerProviderCall() throws Exception {
+        var client = mock(LlmClient.class);
+        var mapper = new ObjectMapper();
+        var chunker = new PageChunker(10);
+        String text = "Acme makes products. ".repeat(6);
+        List<com.emi.research_agent.tools.chunking.PageChunk> chunks = chunker.chunk(text);
+        var call = new java.util.concurrent.atomic.AtomicInteger();
+        when(client.generateJson(any())).thenAnswer(invocation -> {
+            int offset = call.getAndIncrement() * 4;
+            List<Map<String, Object>> outputs = chunks.subList(offset, Math.min(offset + 4, 8)).stream()
+                    .map(chunk -> Map.<String, Object>of(
+                            "chunk_index", chunk.index(),
+                            "answer_status", "UNANSWERABLE",
+                            "notes", List.of()))
+                    .toList();
+            return new LlmResponse(mapper.writeValueAsString(Map.of("chunks", outputs)), "gemini-test", 10, 5);
+        });
+        var loopProperties = new ResearchLoopProperties();
+        loopProperties.setMaxChunksPerPage(8);
+        var extractor = new ResearchNoteExtractor(
+                client,
+                mapper,
+                chunker,
+                toolProperties(),
+                loopProperties,
+                mock(ResearchStore.class),
+                () -> Instant.parse("2026-06-15T00:00:00Z"));
+
+        var result = extractor.extract(UUID.randomUUID(), question(), new PageFetchResult.FetchedPage(
+                URI.create("https://acme.example/products"), "Products", null,
+                Instant.parse("2026-06-15T00:00:00Z"), text));
+
+        assertThat(chunks).hasSizeGreaterThan(4);
+        assertThat(call.get()).isEqualTo(2);
+        assertThat(result.notes()).isEmpty();
+        var requests = org.mockito.ArgumentCaptor.forClass(
+                com.emi.research_agent.tools.dto.request.LlmRequest.class);
+        verify(client, times(2)).generateJson(requests.capture());
+        assertThat(requests.getAllValues()).allSatisfy(request ->
+                assertThat(request.userPrompt().split("<document url=", -1).length - 1)
+                        .isEqualTo(4));
     }
 
     private ResearchPlan.Question question() {

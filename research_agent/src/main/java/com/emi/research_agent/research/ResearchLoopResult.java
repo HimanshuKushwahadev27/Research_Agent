@@ -15,15 +15,30 @@ public record ResearchLoopResult(
         int searches,
         int pagesFetched,
         int pagesFailed,
-        StopReason stopReason
+        StopReason stopReason,
+        int providerFailures
 ) {
+    public ResearchLoopResult(
+            Status status,
+            List<ResearchPlan.Question> questions,
+            List<ResearchNote> notes,
+            int rounds,
+            int searches,
+            int pagesFetched,
+            int pagesFailed,
+            StopReason stopReason
+    ) {
+        this(status, questions, notes, rounds, searches, pagesFetched, pagesFailed, stopReason, 0);
+    }
+
     public ResearchLoopResult {
         if (status == null) {
             throw new IllegalArgumentException("research loop status is required");
         }
         questions = List.copyOf(questions);
         notes = List.copyOf(notes);
-        if (rounds < 0 || searches < 0 || pagesFetched < 0 || pagesFailed < 0 || stopReason == null) {
+        if (rounds < 0 || searches < 0 || pagesFetched < 0 || pagesFailed < 0
+                || providerFailures < 0 || stopReason == null) {
             throw new IllegalArgumentException("research loop summary is invalid");
         }
     }
@@ -59,8 +74,11 @@ public record ResearchLoopResult(
         HIGH_PRIORITY_QUESTIONS_ANSWERED,
         NO_PROGRESS,
         MAX_ROUNDS,
+        TIME_RESERVED_FOR_VERIFICATION,
         TIME_LIMIT,
         TOKEN_LIMIT,
-        COST_LIMIT
+        COST_LIMIT,
+        CALL_BUDGET,
+        PROVIDER_DAILY_QUOTA_EXHAUSTED
     }
 }

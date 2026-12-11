@@ -249,8 +249,54 @@ class EvaluationRunnerTest {
                 null);
         var devOnlyRunner = new EvaluationRunner(
                 runService, judge, new EvalReportWriter(mapper),
-                new RunBudgetProperties(), devOnlyProps, mapper, new DefaultResourceLoader(), clock);
+                new RunBudgetProperties(), mock(BudgetManager.class),
+                devOnlyProps, mapper, new DefaultResourceLoader(), clock);
         assertThat(devOnlyRunner.runAll().report().summary().overall().totalCases()).isEqualTo(3);
+    }
+
+    @Test
+    void stopsRemainingCasesAfterDailyQuotaExhaustion(@TempDir Path tempDir) throws Exception {
+        Path dataset = tempDir.resolve("cases.json");
+        Files.writeString(dataset, """
+                [
+                  {"id":"one","companyName":"One","category":"LARGE_LISTED","expectedOutcome":"NOT_FOUND"},
+                  {"id":"two","companyName":"Two","category":"LARGE_LISTED","expectedOutcome":"NOT_FOUND"}
+                ]
+                """);
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        ResearchRunService runService = mock(ResearchRunService.class);
+        UUID runId = UUID.randomUUID();
+        var usage = new RunBudgetReport(0, 0, BigDecimal.ZERO, 0, 0, 0, 0, List.of());
+        when(runService.start(any())).thenReturn(new ResearchRunResult(
+                runId,
+                RunState.NOT_FOUND,
+                new BriefAssemblyResult(BriefAssemblyResult.Status.NOT_FOUND, null, null, null, "Not found"),
+                usage,
+                List.of(),
+                "Not found"));
+        when(runService.status(runId)).thenReturn(statusWithIdentity(runId, RunState.NOT_FOUND, List.of()));
+        var judge = mock(IndependentClaimJudge.class);
+        when(judge.evaluateBrief(any(), any(), anyBoolean())).thenReturn(
+                new IndependentClaimJudge.JudgeResult(
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), List.of()));
+        var budget = mock(BudgetManager.class);
+        when(budget.isAnyDailyQuotaExhausted()).thenReturn(false, false, true, true);
+        var runner = new EvaluationRunner(
+                runService,
+                judge,
+                new EvalReportWriter(mapper),
+                new RunBudgetProperties(),
+                budget,
+                new EvalProperties(dataset.toString(), tempDir.resolve("reports").toString(),
+                        true, true, false, 1000L, BigDecimal.ONE, 60),
+                mapper,
+                new DefaultResourceLoader(),
+                () -> NOW);
+
+        var result = runner.runAll();
+
+        assertThat(result.report().cases()).hasSize(1);
+        org.mockito.Mockito.verify(runService, org.mockito.Mockito.times(1)).start(any());
     }
 
     private ResearchRunResult briefRunResult(

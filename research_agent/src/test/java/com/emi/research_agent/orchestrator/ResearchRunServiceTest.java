@@ -99,7 +99,8 @@ class ResearchRunServiceTest {
         var toolProperties = new ToolClientProperties(
                 null, null, null, null, null,
                 new ToolClientProperties.PricingConfig(Map.of()));
-        BudgetManager budget = new InMemoryBudgetManager(toolProperties, clock, new RunBudgetProperties());
+        BudgetManager budget = spy(
+                new InMemoryBudgetManager(toolProperties, clock, new RunBudgetProperties()));
         var researchCalls = new AtomicInteger();
         var research = new ResearchLoopResult(
                 ResearchLoopResult.Status.PARTIAL,
@@ -175,6 +176,83 @@ class ResearchRunServiceTest {
         verify(extractionService, times(1)).extract(any(), any());
         verify(verificationService, times(1)).verify(any(), any());
         assertThat(assemblyCalls.get()).isEqualTo(1);
+        var order = inOrder(extractionService, budget, verificationService);
+        order.verify(budget).setPhase(any(), eq(BudgetManager.Phase.EXTRACTION));
+        order.verify(extractionService).extract(any(), any());
+        order.verify(budget).setPhase(any(), eq(BudgetManager.Phase.FINALIZATION));
+        order.verify(verificationService).verify(any(), any());
+    }
+
+    @Test
+    void retriesAnExtractionStageAfterFailureWhileReusingEarlierStages() {
+        var store = new TestResearchStore();
+        var identityService = mock(CompanyIdentificationService.class);
+        var extractionService = mock(ClaimExtractionService.class);
+        var verificationService = mock(ClaimVerificationService.class);
+        var identity = new CompanyIdentificationResult(
+                CompanyIdentificationResult.Status.RESOLVED,
+                new CompanyIdentificationResult.Identity(
+                        "Example Company", "example.com", "US", "Official website",
+                        List.of(new CompanyIdentificationResult.Evidence(
+                                "https://example.com", "Example Company", 0, 15))),
+                List.of(),
+                "Company identity confirmed.");
+        when(identityService.identify(any(), any())).thenReturn(identity);
+        var researchCalls = new AtomicInteger();
+        var research = new ResearchLoopResult(
+                ResearchLoopResult.Status.COMPLETE, List.of(), List.of(), 1, 1, 0, 0,
+                ResearchLoopResult.StopReason.ALL_QUESTIONS_ANSWERED);
+        var researchService = new StubResearchLoopService(research, researchCalls);
+        when(extractionService.extract(any(), any()))
+                .thenReturn(
+                        new ClaimExtractionResult(ClaimExtractionResult.Status.PARTIAL, List.of(), 0, 0, 0, 1),
+                        new ClaimExtractionResult(ClaimExtractionResult.Status.COMPLETE, List.of(), 0, 0, 0, 0));
+        when(verificationService.verify(any(), any())).thenReturn(new ClaimVerificationResult(
+                ClaimVerificationResult.Status.COMPLETE,
+                List.of(),
+                new ClaimVerificationResult.Statistics(0, 0, 0, 0, 0),
+                0));
+        var assembler = new StubBriefAssembler(
+                new BriefAssemblyResult(
+                        BriefAssemblyResult.Status.UNAVAILABLE, null, null, null, "No brief was assembled."),
+                new AtomicInteger());
+        var now = Instant.parse("2026-06-01T00:00:00Z");
+        Clock clock = () -> now;
+        var toolProperties = new ToolClientProperties(
+                null, null, null, null, null,
+                new ToolClientProperties.PricingConfig(Map.of()));
+        BudgetManager budget = spy(new InMemoryBudgetManager(toolProperties, clock, new RunBudgetProperties()));
+        doReturn(Optional.of(BudgetManager.Phase.EXTRACTION))
+                .when(budget).callBudgetExceededStage(any());
+        var service = new ResearchRunService(
+                identityService,
+                researchService,
+                extractionService,
+                verificationService,
+                assembler,
+                store,
+                budget,
+                new RunBudgetProperties(),
+                new RunCancellationRegistry(),
+                new ObjectMapper().findAndRegisterModules(),
+                clock,
+                mock(ResearchProgressPublisher.class),
+                new SecretRedactor());
+        var request = new ResearchRunRequest(
+                new Brief.CompanyInput("Example Company", "https://example.com", "US"),
+                new Brief.Limits(10_000, BigDecimal.ONE, 60));
+
+        ResearchRunResult first = service.start(request);
+        assertThat(first.reason()).isEqualTo("call budget for extract reached");
+        store.updateRunState(first.runId(), RunState.INTERRUPTED, now);
+        ResearchRunResult resumed = service.resume(first.runId());
+
+        assertThat(resumed.state()).isEqualTo(RunState.PARTIAL);
+        assertThat(resumed.reason()).isEqualTo("call budget for extract reached");
+        verify(identityService, times(1)).identify(any(), any());
+        assertThat(researchCalls.get()).isEqualTo(1);
+        verify(extractionService, times(2)).extract(any(), any());
+        verify(verificationService, times(2)).verify(any(), any());
     }
 
     @Test

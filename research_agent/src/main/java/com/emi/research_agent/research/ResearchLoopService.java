@@ -101,6 +101,7 @@ public class ResearchLoopService {
                     break;
                 }
                 rounds = round;
+                int notesAtRoundStart = notes.size();
                 publish(runId, "PLAN_STARTED", round, null, "Creating research questions.");
                 var unresolved = questionStates.values().stream()
                         .filter(state -> state.status != ResearchPlan.Status.ANSWERED)
@@ -115,6 +116,12 @@ public class ResearchLoopService {
                 } catch (RunBudgetLimitException exception) {
                     stopReason = stopReason(exception.limit());
                     break;
+                } catch (LlmClient.ProviderException exception) {
+                    if (!exception.dailyQuotaExhausted()) {
+                        throw exception;
+                    }
+                    stopReason = ResearchLoopResult.StopReason.PROVIDER_DAILY_QUOTA_EXHAUSTED;
+                    break;
                 }
 
                 for (ResearchPlan.Question question : plan.questions()) {
@@ -126,6 +133,9 @@ public class ResearchLoopService {
                     }
                     for (String query : question.suggestedQueries()) {
                         if (state.processedPageCount >= loopProperties.getMaxPagesPerQuestion()) {
+                            break;
+                        }
+                        if (state.processedQueryCount >= loopProperties.getMaxQueriesPerQuestion()) {
                             break;
                         }
                         var currentLimit = reachedLimit(request, startedAt);
@@ -151,8 +161,15 @@ public class ResearchLoopService {
                         } catch (RunBudgetLimitException exception) {
                             stopReason = stopReason(exception.limit());
                             break;
+                        } catch (LlmClient.ProviderException exception) {
+                            if (!exception.dailyQuotaExhausted()) {
+                                throw exception;
+                            }
+                            stopReason = ResearchLoopResult.StopReason.PROVIDER_DAILY_QUOTA_EXHAUSTED;
+                            break;
                         }
                         counts.searches++;
+                        state.processedQueryCount++;
                         int addedNotes = notes.size() - previousNoteCount;
                         if (addedNotes > 0) {
                             consecutiveNoProgress = 0;
@@ -195,6 +212,10 @@ public class ResearchLoopService {
                 if (stopReason != ResearchLoopResult.StopReason.MAX_ROUNDS) {
                     break;
                 }
+                if (notes.size() == notesAtRoundStart) {
+                    stopReason = ResearchLoopResult.StopReason.NO_PROGRESS;
+                    break;
+                }
                 if (!questionStates.isEmpty()
                         && questionStates.values().stream().allMatch(state ->
                                 state.status == ResearchPlan.Status.ANSWERED)) {
@@ -231,7 +252,8 @@ public class ResearchLoopService {
                 counts.searches,
                 counts.pagesFetched,
                 counts.pagesFailed,
-                stopReason);
+                stopReason,
+                counts.providerFailures);
     }
 
     
@@ -315,7 +337,7 @@ public class ResearchLoopService {
                 continue;
             }
 
-            var pageWork = analyzePage(request, question, page, round);
+            var pageWork = analyzePage(request, question, page, round, counts);
             if (pageWork == null) {
                 continue;
             }
@@ -364,7 +386,8 @@ public class ResearchLoopService {
             ResearchLoopRequest request,
             ResearchPlan.Question question,
             PageFetchResult.FetchedPage page,
-            int round
+            int round,
+            Counts counts
     ) {
         String textHash = sha256(page.text());
         var input = new PageInput(
@@ -399,7 +422,15 @@ public class ResearchLoopService {
             }
             saveCheckpoint(request.runId(), PAGE_STEP_TYPE, input, work);
             return work;
-        } catch (LlmClient.ProviderException | IllegalArgumentException exception) {
+        } catch (LlmClient.ProviderException exception) {
+            if (exception.dailyQuotaExhausted() || exception instanceof RunBudgetLimitException) {
+                throw exception;
+            }
+            counts.providerFailures++;
+            publish(request.runId(), "PAGE_ANALYSIS_FAILED", round, question.id(),
+                    "Could not assess page " + page.finalUri() + ": " + exception.getMessage());
+            return null;
+        } catch (IllegalArgumentException exception) {
             publish(request.runId(), "PAGE_ANALYSIS_FAILED", round, question.id(),
                     "Could not assess page " + page.finalUri() + ": " + exception.getMessage());
             return null;
@@ -459,6 +490,9 @@ public class ResearchLoopService {
             ResearchLoopRequest request,
             Instant startedAt
     ) {
+        if (budgetManager.researchTimeReserveReached(request.runId())) {
+            return Optional.of(ResearchLoopResult.StopReason.TIME_RESERVED_FOR_VERIFICATION);
+        }
         Optional<RunBudgetLimitException.Limit> budgetLimit = budgetManager.reachedLimit(request.runId());
         if (budgetLimit.isPresent()) {
             return Optional.of(stopReason(budgetLimit.get()));
@@ -485,6 +519,7 @@ public class ResearchLoopService {
             case TIME -> ResearchLoopResult.StopReason.TIME_LIMIT;
             case TOKENS -> ResearchLoopResult.StopReason.TOKEN_LIMIT;
             case COST -> ResearchLoopResult.StopReason.COST_LIMIT;
+            case CALLS -> ResearchLoopResult.StopReason.CALL_BUDGET;
         };
     }
 
@@ -650,6 +685,7 @@ public class ResearchLoopService {
         private int searches;
         private int pagesFetched;
         private int pagesFailed;
+        private int providerFailures;
     }
 
     private static final class QuestionState {
@@ -657,6 +693,7 @@ public class ResearchLoopService {
         private ResearchPlan.Status status;
         private int notesFound;
         private int processedPageCount;
+        private int processedQueryCount;
         private final Set<String> seenUrls = new HashSet<>();
 
         private QuestionState(ResearchPlan.Question question) {

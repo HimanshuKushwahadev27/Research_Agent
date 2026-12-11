@@ -2,6 +2,7 @@ package com.emi.research_agent.research;
 
 import com.emi.research_agent.assemble.Brief;
 import com.emi.research_agent.budget.BudgetManager;
+import com.emi.research_agent.budget.RunBudgetLimitException;
 import com.emi.research_agent.identify.CompanyIdentificationResult;
 import com.emi.research_agent.plan.ResearchPlan;
 import com.emi.research_agent.plan.ResearchPlanner;
@@ -33,6 +34,88 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class ResearchLoopServiceTest {
+    @Test
+    void defaultsToLeanRoundsQueriesAndPages() {
+        var properties = new ResearchLoopProperties();
+
+        assertThat(properties.getMaxRounds()).isEqualTo(2);
+        assertThat(properties.getMaxQueriesPerQuestion()).isEqualTo(1);
+        assertThat(properties.getMaxPagesPerQuestion()).isEqualTo(3);
+    }
+
+    @Test
+    void stopsTheResearchStageWhenItsCallCapIsReached() {
+        UUID runId = UUID.randomUUID();
+        var budget = mock(BudgetManager.class);
+        when(budget.charges(runId)).thenReturn(List.of());
+        when(budget.totalCostUsd(runId)).thenReturn(BigDecimal.ZERO);
+        var planner = mock(ResearchPlanner.class);
+        when(planner.plan(eq(runId), any(), eq(1), anyList(), anyList()))
+                .thenThrow(new RunBudgetLimitException(RunBudgetLimitException.Limit.CALLS, "research"));
+        var search = mock(SearchClient.class);
+        var service = service(
+                planner, search, mock(PageFetcher.class), mock(PageRelevanceEvaluator.class),
+                mock(ResearchNoteExtractor.class), mock(ResearchStore.class), budget,
+                mock(ResearchProgressPublisher.class), loopProperties());
+
+        var result = service.research(new ResearchLoopRequest(
+                runId, identity(), new Brief.Limits(10_000, BigDecimal.ONE, 60)));
+
+        assertThat(result.status()).isEqualTo(ResearchLoopResult.Status.PARTIAL);
+        assertThat(result.stopReason()).isEqualTo(ResearchLoopResult.StopReason.CALL_BUDGET);
+        verifyNoInteractions(search);
+    }
+
+    @Test
+    void stopsTheResearchStageWhenTheProviderDailyQuotaIsExhausted() {
+        UUID runId = UUID.randomUUID();
+        var budget = mock(BudgetManager.class);
+        when(budget.charges(runId)).thenReturn(List.of());
+        when(budget.totalCostUsd(runId)).thenReturn(BigDecimal.ZERO);
+        var planner = mock(ResearchPlanner.class);
+        when(planner.plan(eq(runId), any(), eq(1), anyList(), anyList()))
+                .thenThrow(new com.emi.research_agent.tools.llm.LlmClient.ProviderException(
+                        "daily quota exhausted", false, 429, null, true, null));
+        var search = mock(SearchClient.class);
+        var service = service(
+                planner, search, mock(PageFetcher.class), mock(PageRelevanceEvaluator.class),
+                mock(ResearchNoteExtractor.class), mock(ResearchStore.class), budget,
+                mock(ResearchProgressPublisher.class), loopProperties());
+
+        var result = service.research(new ResearchLoopRequest(
+                runId, identity(), new Brief.Limits(10_000, BigDecimal.ONE, 60)));
+
+        assertThat(result.status()).isEqualTo(ResearchLoopResult.Status.PARTIAL);
+        assertThat(result.stopReason())
+                .isEqualTo(ResearchLoopResult.StopReason.PROVIDER_DAILY_QUOTA_EXHAUSTED);
+        verifyNoInteractions(search);
+    }
+
+    @Test
+    void stopsResearchWhenTimeIsReservedForVerification() {
+        UUID runId = UUID.randomUUID();
+        var budget = mock(BudgetManager.class);
+        when(budget.researchTimeReserveReached(runId)).thenReturn(true);
+        var planner = mock(ResearchPlanner.class);
+        var service = service(
+                planner,
+                mock(SearchClient.class),
+                mock(PageFetcher.class),
+                mock(PageRelevanceEvaluator.class),
+                mock(ResearchNoteExtractor.class),
+                mock(ResearchStore.class),
+                budget,
+                mock(ResearchProgressPublisher.class),
+                loopProperties());
+
+        var result = service.research(new ResearchLoopRequest(
+                runId, identity(), new Brief.Limits(10_000, BigDecimal.ONE, 60)));
+
+        assertThat(result.status()).isEqualTo(ResearchLoopResult.Status.PARTIAL);
+        assertThat(result.stopReason()).isEqualTo(ResearchLoopResult.StopReason.TIME_RESERVED_FOR_VERIFICATION);
+        verifyNoInteractions(planner);
+    }
+
     @Test
     void researchesRelevantPagesAndStopsWhenAllQuestionsAreAnswered() {
         UUID runId = UUID.randomUUID();
@@ -162,7 +245,7 @@ class ResearchLoopServiceTest {
     }
 
     @Test
-    void replansUnansweredQuestionsWithNewQueries() {
+    void stopsAfterRoundProducesNoAcceptedNotes() {
         UUID runId = UUID.randomUUID();
         var identity = identity();
         var originalQuestion = new ResearchPlan.Question(
@@ -201,9 +284,10 @@ class ResearchLoopServiceTest {
                 runId, identity, new Brief.Limits(10_000, BigDecimal.ONE, 60)));
 
         assertThat(result.status()).isEqualTo(ResearchLoopResult.Status.PARTIAL);
-        assertThat(result.rounds()).isEqualTo(2);
-        assertThat(result.stopReason()).isEqualTo(ResearchLoopResult.StopReason.MAX_ROUNDS);
-        verify(search, times(2)).search(any());
+        assertThat(result.rounds()).isEqualTo(1);
+        assertThat(result.stopReason()).isEqualTo(ResearchLoopResult.StopReason.NO_PROGRESS);
+        verify(search, times(1)).search(any());
+        verify(planner, never()).plan(eq(runId), eq(identity), eq(2), anyList(), anyList());
     }
 
     @Test

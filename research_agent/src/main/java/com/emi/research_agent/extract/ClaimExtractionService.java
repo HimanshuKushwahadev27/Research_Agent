@@ -1,14 +1,18 @@
 package com.emi.research_agent.extract;
 
 import com.emi.research_agent.assemble.Brief;
+import com.emi.research_agent.budget.RunBudgetLimitException;
+import com.emi.research_agent.plan.ResearchPlan;
 import com.emi.research_agent.research.ResearchLoopResult;
 import com.emi.research_agent.store.ResearchStore;
+import com.emi.research_agent.trace.SecretRedactor;
 import com.emi.research_agent.tools.common.Clock;
 import com.emi.research_agent.tools.config.ToolClientProperties;
 import com.emi.research_agent.tools.llm.LlmClient;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -20,25 +24,31 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 // The ClaimExtractionService class is responsible for orchestrating the extraction of atomic claims from research notes and their supporting evidence. It interacts with the ClaimExtractor to perform the extraction, manages checkpoints to avoid redundant processing, validates the extracted claims against the original notes and stored pages, and persists the results in the ResearchStore. The service ensures that only relevant and verifiable claims are retained, while also handling errors and maintaining a record of the extraction process.
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class ClaimExtractionService {
-    private static final String STEP_TYPE = "ATOMIC_CLAIM_EXTRACTION";
+    private static final String STEP_TYPE = "ATOMIC_CLAIM_EXTRACTION_V2";
+    private static final int MAX_NOTES_PER_CALL = 6;
+    private static final int MAX_NOTES_PER_RUN = 40;
 
     private final ClaimExtractor claimExtractor;
     private final ResearchStore researchStore;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final ToolClientProperties toolProperties;
+    private final SecretRedactor secretRedactor;
 
     public ClaimExtractionResult extract(UUID runId, ResearchLoopResult research) {
         var input = new ExtractionInput(
@@ -53,20 +63,19 @@ public class ClaimExtractionService {
             return readResult(checkpoint.get().outputJson());
         }
 
-        Map<String, Brief.SectionKey> sectionByQuestionId = new HashMap<>();
-        research.questions().forEach(question ->
-                sectionByQuestionId.put(question.id(), question.section()));
-
+        Map<String, ResearchPlan.Question> questionById = new HashMap<>();
+        research.questions().forEach(question -> questionById.put(question.id(), question));
         var claims = new ArrayList<AtomicClaim>();
         var acceptedKeys = new HashSet<String>();
+        var eligibleNotes = new ArrayList<NoteContext>();
         int notesProcessed = 0;
         int notesRejected = 0;
         int claimsRejected = 0;
         int modelFailures = 0;
 
         for (ResearchLoopResult.ResearchNote note : research.notes()) {
-            Brief.SectionKey section = sectionByQuestionId.get(note.questionId());
-            if (section == null) {
+            ResearchPlan.Question question = questionById.get(note.questionId());
+            if (question == null) {
                 notesRejected++;
                 continue;
             }
@@ -75,54 +84,167 @@ public class ClaimExtractionService {
                 notesRejected++;
                 continue;
             }
+            eligibleNotes.add(new NoteContext(question, note, storedPage.get()));
+        }
 
-            ClaimExtractor.Extraction extraction;
-            try {
-                extraction = claimExtractor.extract(
-                        runId, note.sourceUrl(), note.text(), note.evidenceQuote());
-            } catch (LlmClient.ProviderException exception) {
-                modelFailures++;
-                continue;
-            }
-            notesProcessed++;
+        List<NoteContext> selectedNotes = selectNotes(eligibleNotes);
+        int skippedByLimit = eligibleNotes.size() - selectedNotes.size();
+        int nextNoteId = 1;
+        extractionBatches:
+        for (ResearchPlan.Priority priority : ResearchPlan.Priority.values()) {
+            for (Brief.SectionKey section : Brief.SectionKey.values()) {
+                List<NoteContext> sectionNotes = selectedNotes.stream()
+                        .filter(context -> context.question().priority() == priority)
+                        .filter(context -> context.question().section() == section)
+                        .toList();
+                for (int offset = 0; offset < sectionNotes.size(); offset += MAX_NOTES_PER_CALL) {
+                    List<NoteContext> batch = sectionNotes.subList(
+                            offset, Math.min(offset + MAX_NOTES_PER_CALL, sectionNotes.size()));
+                    Map<String, NoteContext> contextByNoteId = new HashMap<>();
+                    List<ClaimExtractor.NoteInput> inputs = new ArrayList<>();
+                    for (NoteContext context : batch) {
+                        String noteId = "note-" + nextNoteId++;
+                        contextByNoteId.put(noteId, context);
+                        inputs.add(new ClaimExtractor.NoteInput(
+                                noteId,
+                                context.note().sourceUrl(),
+                                context.note().text(),
+                                context.note().evidenceQuote()));
+                    }
 
-            for (ClaimExtractor.DraftClaim draft : extraction.claims()) {
-                Optional<Brief.Source> source = sourceForDraft(note, storedPage.get(), draft);
-                if (source.isEmpty()) {
-                    claimsRejected++;
-                    continue;
+                    ClaimExtractor.BatchExtraction extraction;
+                    try {
+                        extraction = claimExtractor.extractBatch(runId, inputs);
+                    } catch (LlmClient.ProviderException exception) {
+                        modelFailures++;
+                        log.warn("Gemini extraction batch failed run={} priority={} section={} notes={} status={} "
+                                        + "detail={}",
+                                runId,
+                                priority,
+                                section,
+                                batch.size(),
+                                exception.statusCode(),
+                                secretRedactor.redact(exception.getMessage()));
+                        if (exception instanceof RunBudgetLimitException) {
+                            break extractionBatches;
+                        }
+                        if (exception.dailyQuotaExhausted()) {
+                            break extractionBatches;
+                        }
+                        continue;
+                    }
+                    notesProcessed += batch.size();
+
+                    for (ClaimExtractor.DraftClaim draft : extraction.claims()) {
+                        NoteContext context = contextByNoteId.get(draft.noteId());
+                        if (context == null) {
+                            claimsRejected++;
+                            continue;
+                        }
+                        Brief.SectionKey claimSection = context.question().section();
+                        ClaimExtractor.DraftClaim noteClaim =
+                                new ClaimExtractor.DraftClaim(draft.text(), draft.evidenceQuote());
+                        Optional<Brief.Source> source = sourceForDraft(context.note(), context.page(), noteClaim);
+                        if (source.isEmpty()) {
+                            claimsRejected++;
+                            continue;
+                        }
+                        String deduplicationKey = claimSection + "\n"
+                                + normalize(draft.text()) + "\n"
+                                + source.get().url() + "\n"
+                                + source.get().evidenceQuote();
+                        if (!acceptedKeys.add(deduplicationKey)) {
+                            continue;
+                        }
+
+                        String id = deterministicClaimId(runId, claimSection, draft.text(), source.get());
+                        claims.add(new AtomicClaim(id, claimSection, draft.text().trim(), List.of(source.get())));
+                    }
                 }
-                String deduplicationKey = section + "\n"
-                        + normalize(draft.text()) + "\n"
-                        + source.get().url() + "\n"
-                        + source.get().evidenceQuote();
-                if (!acceptedKeys.add(deduplicationKey)) {
-                    continue;
-                }
-
-                String id = deterministicClaimId(runId, section, draft.text(), source.get());
-                claims.add(new AtomicClaim(id, section, draft.text().trim(), List.of(source.get())));
             }
         }
 
-        var status = notesRejected == 0 && claimsRejected == 0 && modelFailures == 0
+        var status = notesRejected == 0 && claimsRejected == 0 && modelFailures == 0 && skippedByLimit == 0
                 ? ClaimExtractionResult.Status.COMPLETE
                 : ClaimExtractionResult.Status.PARTIAL;
         var result = new ClaimExtractionResult(
-                status, claims, notesProcessed, notesRejected, claimsRejected, modelFailures);
+                status, claims, notesProcessed, notesRejected, claimsRejected, modelFailures, skippedByLimit);
         persistClaims(runId, result.claims());
         Instant now = clock.instant();
-        researchStore.saveStep(new ResearchStore.StepRecord(
-                UUID.randomUUID(),
+        if (result.modelFailures() == 0) {
+            researchStore.saveStep(new ResearchStore.StepRecord(
+                    UUID.randomUUID(),
+                    runId,
+                    stepKey,
+                    STEP_TYPE,
+                    inputHash,
+                    writeJson(result),
+                    "COMPLETED",
+                    now,
+                    now));
+        }
+        log.info("Atomic extraction counts run={} notes={} selected={} processed={} rejected={} skippedByLimit={} "
+                        + "claimsExtracted={} quoteGuardDropped={} failedCalls={}",
                 runId,
-                stepKey,
-                STEP_TYPE,
-                inputHash,
-                writeJson(result),
-                "COMPLETED",
-                now,
-                now));
+                research.notes().size(),
+                selectedNotes.size(),
+                result.notesProcessed(),
+                result.notesRejected(),
+                result.notesSkippedByLimit(),
+                result.claims().size(),
+                result.claimsRejected(),
+                result.modelFailures());
         return result;
+    }
+
+    private List<NoteContext> selectNotes(List<NoteContext> notes) {
+        Map<ResearchPlan.Priority, Map<Brief.SectionKey, List<NoteContext>>> grouped = new EnumMap<>(
+                ResearchPlan.Priority.class);
+        for (ResearchPlan.Priority priority : ResearchPlan.Priority.values()) {
+            grouped.put(priority, new EnumMap<>(Brief.SectionKey.class));
+        }
+        for (NoteContext note : notes) {
+            grouped.get(note.question().priority())
+                    .computeIfAbsent(note.question().section(), ignored -> new ArrayList<>())
+                    .add(note);
+        }
+
+        List<NoteContext> selected = new ArrayList<>();
+        for (ResearchPlan.Priority priority : ResearchPlan.Priority.values()) {
+            Map<Brief.SectionKey, List<NoteContext>> bySection = grouped.get(priority);
+            while (selected.size() < MAX_NOTES_PER_RUN) {
+                boolean added = false;
+                Set<String> sourcesThisPass = new HashSet<>();
+                for (Brief.SectionKey section : Brief.SectionKey.values()) {
+                    List<NoteContext> candidates = bySection.get(section);
+                    if (candidates == null || candidates.isEmpty()) {
+                        continue;
+                    }
+                    int index = 0;
+                    while (index < candidates.size()
+                            && sourcesThisPass.contains(candidates.get(index).note().sourceUrl())) {
+                        index++;
+                    }
+                    if (index == candidates.size()) {
+                        continue;
+                    }
+                    NoteContext chosen = candidates.remove(index);
+                    selected.add(chosen);
+                    sourcesThisPass.add(chosen.note().sourceUrl());
+                    added = true;
+                    if (selected.size() == MAX_NOTES_PER_RUN) {
+                        break;
+                    }
+                }
+                if (!added) {
+                    break;
+                }
+            }
+            if (selected.size() == MAX_NOTES_PER_RUN) {
+                break;
+            }
+        }
+        return List.copyOf(selected);
     }
 
     private Optional<ResearchStore.PageRecord> findMatchingStoredPage(
@@ -241,5 +363,12 @@ public class ClaimExtractionService {
     }
 
     private record ExtractionInput(ResearchLoopResult research, String model, int maxOutputTokens) {
+    }
+
+    private record NoteContext(
+            ResearchPlan.Question question,
+            ResearchLoopResult.ResearchNote note,
+            ResearchStore.PageRecord page
+    ) {
     }
 }

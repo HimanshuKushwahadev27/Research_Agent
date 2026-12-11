@@ -1,9 +1,11 @@
 package com.emi.research_agent.extract;
 
 import com.emi.research_agent.assemble.Brief;
+import com.emi.research_agent.budget.RunBudgetLimitException;
 import com.emi.research_agent.plan.ResearchPlan;
 import com.emi.research_agent.research.ResearchLoopResult;
 import com.emi.research_agent.store.ResearchStore;
+import com.emi.research_agent.trace.SecretRedactor;
 import com.emi.research_agent.tools.config.ToolClientProperties;
 import com.emi.research_agent.tools.llm.LlmClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,6 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.argThat;
 
 class ClaimExtractionServiceTest {
     private static final String PAGE_TEXT =
@@ -46,11 +49,12 @@ class ClaimExtractionServiceTest {
         when(store.findPagesByRunAndUrl(runId, page.url())).thenReturn(List.of(page));
 
         var extractor = mock(ClaimExtractor.class);
-        when(extractor.extract(runId, page.url(), "Acme makes industrial sensors.", EVIDENCE))
-                .thenReturn(new ClaimExtractor.Extraction(List.of(
+        when(extractor.extractBatch(eq(runId), anyList())).thenReturn(new ClaimExtractor.BatchExtraction(List.of(
                         new ClaimExtractor.DraftClaim(
+                                "note-1",
                                 "Acme manufactures industrial sensors.", EVIDENCE),
                         new ClaimExtractor.DraftClaim(
+                                "note-1",
                                 "Acme has more than 100,000 employees.", "Acme has more than 100,000 employees."))));
         var service = service(extractor, store);
         var research = researchResult();
@@ -76,7 +80,7 @@ class ClaimExtractionServiceTest {
         var resumed = service.extract(runId, research);
 
         assertThat(resumed).isEqualTo(result);
-        verify(extractor, times(1)).extract(any(), anyString(), anyString(), anyString());
+        verify(extractor, times(1)).extractBatch(eq(runId), anyList());
         verify(store, times(1)).saveClaim(any(ResearchStore.ClaimRecord.class));
     }
 
@@ -115,15 +119,137 @@ class ClaimExtractionServiceTest {
         var page = storedPage(runId);
         when(store.findPagesByRunAndUrl(runId, page.url())).thenReturn(List.of(page));
         var extractor = mock(ClaimExtractor.class);
-        when(extractor.extract(any(), anyString(), anyString(), anyString()))
-                .thenThrow(new LlmClient.ProviderException("provider unavailable", true));
+        when(extractor.extractBatch(any(), anyList()))
+                .thenThrow(new LlmClient.ProviderException("provider unavailable", true))
+                .thenReturn(new ClaimExtractor.BatchExtraction(List.of(
+                        new ClaimExtractor.DraftClaim("note-1", "Acme makes sensors.", EVIDENCE))));
 
-        var result = service(extractor, store).extract(runId, researchResult());
+        var claimService = service(extractor, store);
+        var result = claimService.extract(runId, researchResult());
 
         assertThat(result.status()).isEqualTo(ClaimExtractionResult.Status.PARTIAL);
         assertThat(result.modelFailures()).isEqualTo(1);
         assertThat(result.claims()).isEmpty();
+        verify(store, never()).saveStep(any(ResearchStore.StepRecord.class));
         verify(store, never()).saveClaim(any());
+
+        var resumed = claimService.extract(runId, researchResult());
+
+        assertThat(resumed.claims()).hasSize(1);
+        verify(extractor, times(2)).extractBatch(any(), anyList());
+        verify(store).saveStep(any(ResearchStore.StepRecord.class));
+    }
+
+    @Test
+    void capsExtractionAtFortyNotesAndUsesBatchesOfAtMostSix() {
+        UUID runId = UUID.randomUUID();
+        var store = mock(ResearchStore.class);
+        when(store.findStep(eq(runId), anyString())).thenReturn(Optional.empty());
+        List<ResearchStore.PageRecord> pages = java.util.stream.IntStream.range(0, 42)
+                .mapToObj(index -> new ResearchStore.PageRecord(
+                        UUID.randomUUID(),
+                        runId,
+                        "hash-" + index,
+                        "https://acme.example/products/" + index,
+                        "Products",
+                        PAGE_TEXT,
+                        LocalDate.parse("2026-06-01"),
+                        Instant.parse("2026-06-15T00:00:00Z")))
+                .toList();
+        when(store.findPagesByRunAndUrl(eq(runId), anyString())).thenAnswer(invocation -> pages.stream()
+                .filter(page -> page.url().equals(invocation.getArgument(1)))
+                .toList());
+        var extractor = mock(ClaimExtractor.class);
+        when(extractor.extractBatch(eq(runId), anyList())).thenAnswer(invocation -> {
+            List<ClaimExtractor.NoteInput> inputs = invocation.getArgument(1);
+            return new ClaimExtractor.BatchExtraction(inputs.stream()
+                    .map(input -> new ClaimExtractor.DraftClaim(
+                            input.id(), "Acme manufactures industrial sensors.", EVIDENCE))
+                    .toList());
+        });
+        List<ResearchLoopResult.ResearchNote> notes = pages.stream()
+                .map(page -> new ResearchLoopResult.ResearchNote(
+                        "products",
+                        "Acme makes industrial sensors.",
+                        page.url(),
+                        page.title(),
+                        page.publishedDate(),
+                        page.retrievedAt(),
+                        EVIDENCE,
+                        PAGE_TEXT.indexOf(EVIDENCE),
+                        PAGE_TEXT.indexOf(EVIDENCE) + EVIDENCE.length()))
+                .toList();
+        var research = new ResearchLoopResult(
+                ResearchLoopResult.Status.COMPLETE,
+                researchResult().questions(),
+                notes,
+                1,
+                1,
+                42,
+                0,
+                ResearchLoopResult.StopReason.ALL_QUESTIONS_ANSWERED);
+
+        var result = service(extractor, store).extract(runId, research);
+
+        assertThat(result.notesProcessed()).isEqualTo(40);
+        assertThat(result.notesSkippedByLimit()).isEqualTo(2);
+        assertThat(result.claims()).hasSize(40);
+        var batches = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(extractor, times(7)).extractBatch(eq(runId), batches.capture());
+        assertThat(batches.getAllValues()).allSatisfy(batch -> assertThat(batch).hasSizeBetween(1, 6));
+    }
+
+    @Test
+    void stopsExtractionCallsAfterTheRunTimeBudgetIsReached() {
+        UUID runId = UUID.randomUUID();
+        var store = mock(ResearchStore.class);
+        when(store.findStep(eq(runId), anyString())).thenReturn(Optional.empty());
+        List<ResearchStore.PageRecord> pages = java.util.stream.IntStream.range(0, 7)
+                .mapToObj(index -> new ResearchStore.PageRecord(
+                        UUID.randomUUID(),
+                        runId,
+                        "time-hash-" + index,
+                        "https://acme.example/products/time-" + index,
+                        "Products",
+                        PAGE_TEXT,
+                        LocalDate.parse("2026-06-01"),
+                        Instant.parse("2026-06-15T00:00:00Z")))
+                .toList();
+        when(store.findPagesByRunAndUrl(eq(runId), anyString())).thenAnswer(invocation -> pages.stream()
+                .filter(page -> page.url().equals(invocation.getArgument(1)))
+                .toList());
+        var extractor = mock(ClaimExtractor.class);
+        when(extractor.extractBatch(eq(runId), anyList()))
+                .thenThrow(new RunBudgetLimitException(RunBudgetLimitException.Limit.TIME));
+        List<ResearchLoopResult.ResearchNote> notes = pages.stream()
+                .map(page -> new ResearchLoopResult.ResearchNote(
+                        "products",
+                        "Acme makes industrial sensors.",
+                        page.url(),
+                        page.title(),
+                        page.publishedDate(),
+                        page.retrievedAt(),
+                        EVIDENCE,
+                        PAGE_TEXT.indexOf(EVIDENCE),
+                        PAGE_TEXT.indexOf(EVIDENCE) + EVIDENCE.length()))
+                .toList();
+        var research = new ResearchLoopResult(
+                ResearchLoopResult.Status.COMPLETE,
+                researchResult().questions(),
+                notes,
+                1,
+                1,
+                7,
+                0,
+                ResearchLoopResult.StopReason.ALL_QUESTIONS_ANSWERED);
+
+        var result = service(extractor, store).extract(runId, research);
+
+        assertThat(result.status()).isEqualTo(ClaimExtractionResult.Status.PARTIAL);
+        assertThat(result.modelFailures()).isEqualTo(1);
+        assertThat(result.notesProcessed()).isZero();
+        assertThat(result.claims()).isEmpty();
+        verify(extractor, times(1)).extractBatch(eq(runId), anyList());
     }
 
     private ClaimExtractionService service(ClaimExtractor extractor, ResearchStore store) {
@@ -141,7 +267,8 @@ class ClaimExtractionServiceTest {
                 store,
                 new ObjectMapper().findAndRegisterModules(),
                 () -> Instant.parse("2026-06-15T00:00:00Z"),
-                tools);
+                tools,
+                new SecretRedactor());
     }
 
     private ResearchLoopResult researchResult() {

@@ -9,6 +9,7 @@ import com.emi.research_agent.budget.RunBudgetProperties;
 import com.emi.research_agent.budget.RunBudgetReport;
 import com.emi.research_agent.budget.UsageCharge;
 import com.emi.research_agent.extract.ClaimExtractionService;
+import com.emi.research_agent.extract.ClaimExtractionResult;
 import com.emi.research_agent.identify.CompanyIdentificationResult;
 import com.emi.research_agent.identify.CompanyIdentificationService;
 import com.emi.research_agent.research.ResearchLoopRequest;
@@ -20,6 +21,7 @@ import com.emi.research_agent.store.ResearchStore;
 import com.emi.research_agent.trace.SecretRedactor;
 import com.emi.research_agent.tools.common.Clock;
 import com.emi.research_agent.verify.ClaimVerificationService;
+import com.emi.research_agent.verify.ClaimVerificationResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -308,6 +310,7 @@ public class ResearchRunService {
         budgetManager.beginRun(runId, request.limits());
         budgetManager.restoreCharges(runId, restoredCharges(runId));
         try {
+            budgetManager.setPhase(runId, BudgetManager.Phase.IDENTIFY);
             CompanyIdentificationResult identity = stage(
                     runId, IDENTIFICATION_STEP, RunState.IDENTIFYING, request,
                     CompanyIdentificationResult.class,
@@ -315,35 +318,43 @@ public class ResearchRunService {
                             request,
                             identificationService.identify(runId, request.companyInput())));
             if (identity.status() != CompanyIdentificationResult.Status.RESOLVED) {
+                String stopReason = partialReason(runId, null);
+                String reason = stopReason == null ? identity.explanation() : stopReason;
                 BriefAssemblyResult unresolved = new BriefAssemblyResult(
-                        unresolvedStatus(identity.status()), null, null, null, identity.explanation());
+                        unresolvedStatus(identity.status()), null, null, null, reason);
                 RunState terminal = switch (identity.status()) {
                     case NOT_FOUND -> RunState.NOT_FOUND;
                     case NEEDS_CLARIFICATION -> RunState.AWAITING_USER;
                     case UNAVAILABLE -> RunState.PARTIAL;
                     case RESOLVED -> throw new IllegalStateException("resolved identity is not unresolved");
                 };
-                finish(runId, briefStatus(unresolved.status()), terminal, identity.explanation());
+                if (stopReason != null) {
+                    terminal = RunState.PARTIAL;
+                }
+                finish(runId, briefStatus(unresolved.status()), terminal, reason);
                 publishDone(runId, terminal);
-                return result(runId, terminal, unresolved, runStartedAt, identity.explanation(), null);
+                return result(runId, terminal, unresolved, runStartedAt, reason, null);
             }
 
+            budgetManager.setPhase(runId, BudgetManager.Phase.RESEARCH);
             research = stage(
                     runId, RESEARCH_STEP, RunState.RESEARCHING, request,
                     ResearchLoopResult.class,
                     () -> researchLoopService.research(new ResearchLoopRequest(
                             runId, identity.resolvedEntity(), request.limits())));
             ResearchLoopResult completedResearch = research;
-            budgetManager.setPhase(runId, BudgetManager.Phase.FINALIZATION);
+            budgetManager.setPhase(runId, BudgetManager.Phase.EXTRACTION);
             var extraction = stage(
                     runId, EXTRACTION_STEP, RunState.VERIFYING, completedResearch,
                     com.emi.research_agent.extract.ClaimExtractionResult.class,
                     () -> extractionService.extract(runId, completedResearch));
+            budgetManager.setPhase(runId, BudgetManager.Phase.FINALIZATION);
             var verification = stage(
                     runId, VERIFICATION_STEP, RunState.VERIFYING, extraction,
                     com.emi.research_agent.verify.ClaimVerificationResult.class,
                     () -> verificationService.verify(runId, extraction));
 
+            budgetManager.setPhase(runId, BudgetManager.Phase.ASSEMBLY);
             var usage = runUsage(runId, runStartedAt);
             var assemblyRequest = new BriefAssemblyRequest(
                     request.companyInput(),
@@ -368,9 +379,17 @@ public class ResearchRunService {
                     ? RunState.COMPLETED
                     : assembly.status() == BriefAssemblyResult.Status.NOT_FOUND
                             ? RunState.NOT_FOUND : RunState.PARTIAL;
-            finish(runId, briefStatus(assembly.status()), terminal, null);
+            String reason = partialReason(runId, completedResearch);
+            Brief.Status storedBriefStatus = reason == null
+                    ? briefStatus(assembly.status())
+                    : Brief.Status.PARTIAL;
+            if (reason != null) {
+                terminal = RunState.PARTIAL;
+            }
+            finish(runId, storedBriefStatus, terminal, reason);
             publishDone(runId, terminal);
-            return result(runId, terminal, assembly, runStartedAt, assembly.explanation(), completedResearch);
+            return result(runId, terminal, assembly, runStartedAt,
+                    reason == null ? assembly.explanation() : reason, completedResearch);
         } catch (RunCancellationRegistry.RunCancelledException exception) {
             BriefAssemblyResult cancelled = new BriefAssemblyResult(
                     BriefAssemblyResult.Status.UNAVAILABLE, null, null, null, exception.getMessage());
@@ -411,14 +430,113 @@ public class ResearchRunService {
         String stepKey = runId + ":" + stepType + ":" + inputHash;
         var saved = researchStore.findStep(runId, stepKey);
         if (saved.isPresent()) {
+            BudgetManager.CallUsage callUsage = budgetManager.callUsage(runId, phaseForStage(stepType));
+            log.info("Run stage metrics run={} stage={} elapsedMs=0 llmCallsUsed={} "
+                            + "llmCallsRemaining={} checkpoint=reused",
+                    runId, stepType, callUsage.used(), callUsage.remaining());
             return readJson(saved.get().outputJson(), resultType);
         }
-        T output = operation.get();
+        long startedNanos = System.nanoTime();
+        int traceEventsBefore = researchStore.findTraceEvents(runId).size();
+        T output;
+        try {
+            output = operation.get();
+        } catch (RuntimeException exception) {
+            logStageMetrics(runId, stepType, startedNanos, traceEventsBefore, "failed");
+            throw exception;
+        }
+        boolean saveCheckpoint = shouldCheckpoint(stepType, output);
+        logStageMetrics(runId, stepType, startedNanos, traceEventsBefore,
+                saveCheckpoint ? "created" : "not-saved-after-failure");
+        if (!saveCheckpoint) {
+            return output;
+        }
         Instant now = clock.instant();
         researchStore.saveStep(new ResearchStore.StepRecord(
                 UUID.randomUUID(), runId, stepKey, stepType, inputHash,
                 writeJson(output), "COMPLETED", now, now));
         return output;
+    }
+
+    private void logStageMetrics(
+            UUID runId,
+            String stepType,
+            long startedNanos,
+            int traceEventsBefore,
+            String checkpointStatus
+    ) {
+        int traceEvents = Math.max(0, researchStore.findTraceEvents(runId).size() - traceEventsBefore);
+        BudgetManager.CallUsage callUsage = budgetManager.callUsage(runId, phaseForStage(stepType));
+        log.info("Run stage metrics run={} stage={} elapsedMs={} traceEvents={} llmCallsUsed={} "
+                        + "llmCallsRemaining={} checkpoint={}",
+                runId,
+                stepType,
+                java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos),
+                traceEvents,
+                callUsage.used(),
+                callUsage.remaining(),
+                checkpointStatus);
+    }
+
+    private boolean shouldCheckpoint(String stepType, Object output) {
+        if (IDENTIFICATION_STEP.equals(stepType)
+                && output instanceof CompanyIdentificationResult identity) {
+            return identity.status() != CompanyIdentificationResult.Status.UNAVAILABLE;
+        }
+        if (RESEARCH_STEP.equals(stepType) && output instanceof ResearchLoopResult researchResult) {
+            return researchResult.providerFailures() == 0
+                    && researchResult.stopReason() != ResearchLoopResult.StopReason.CALL_BUDGET
+                    && researchResult.stopReason()
+                            != ResearchLoopResult.StopReason.PROVIDER_DAILY_QUOTA_EXHAUSTED;
+        }
+        if (EXTRACTION_STEP.equals(stepType) && output instanceof ClaimExtractionResult extraction) {
+            return extraction.modelFailures() == 0;
+        }
+        if (VERIFICATION_STEP.equals(stepType) && output instanceof ClaimVerificationResult verification) {
+            return verification.status() == ClaimVerificationResult.Status.COMPLETE
+                    && verification.verificationFailures() == 0;
+        }
+        return true;
+    }
+
+    private BudgetManager.Phase phaseForStage(String stepType) {
+        return switch (stepType) {
+            case IDENTIFICATION_STEP -> BudgetManager.Phase.IDENTIFY;
+            case RESEARCH_STEP -> BudgetManager.Phase.RESEARCH;
+            case EXTRACTION_STEP -> BudgetManager.Phase.EXTRACTION;
+            case VERIFICATION_STEP -> BudgetManager.Phase.FINALIZATION;
+            case ASSEMBLY_STEP -> BudgetManager.Phase.ASSEMBLY;
+            default -> throw new IllegalArgumentException("Unknown run stage: " + stepType);
+        };
+    }
+
+    private String partialReason(UUID runId, ResearchLoopResult research) {
+        if (budgetManager.isAnyDailyQuotaExhausted()) {
+            return "provider daily quota exhausted";
+        }
+        if (research != null
+                && research.stopReason() == ResearchLoopResult.StopReason.PROVIDER_DAILY_QUOTA_EXHAUSTED) {
+            return "provider daily quota exhausted";
+        }
+        if (research != null && research.stopReason() == ResearchLoopResult.StopReason.CALL_BUDGET) {
+            return "call budget for research reached";
+        }
+        Optional<BudgetManager.Phase> callLimitStage = budgetManager.callBudgetExceededStage(runId);
+        if (callLimitStage.isPresent()) {
+            String stage = switch (callLimitStage.get()) {
+                case IDENTIFY -> "identify";
+                case RESEARCH -> "research";
+                case EXTRACTION -> "extract";
+                case FINALIZATION -> "verification";
+                case ASSEMBLY -> "assembly";
+                case JUDGE -> "judge";
+            };
+            return "call budget for " + stage + " reached";
+        }
+        if (research != null && research.providerFailures() > 0) {
+            return "provider calls failed during research";
+        }
+        return null;
     }
 
     // A method to restore usage charges for a given research run. It retrieves trace events from the research store, filters for successful events with non-zero token usage, and maps them to UsageCharge objects. If any event's output JSON cannot be parsed, an exception is thrown.
@@ -467,8 +585,10 @@ public class ResearchRunService {
                         .toList();
         String finalReason = reason;
         if (research != null && isBudgetStop(research.stopReason())) {
-            finalReason = "Research stopped at the " + research.stopReason().name().toLowerCase()
-                    + " limit. " + reason;
+            finalReason = research.stopReason() == ResearchLoopResult.StopReason.TIME_RESERVED_FOR_VERIFICATION
+                    ? "Research stopped because time reserved for verification. " + reason
+                    : "Research stopped at the " + research.stopReason().name().toLowerCase()
+                            + " limit. " + reason;
         }
         return new ResearchRunResult(
                 runId,
@@ -481,6 +601,7 @@ public class ResearchRunService {
 
     private boolean isBudgetStop(ResearchLoopResult.StopReason stopReason) {
         return stopReason == ResearchLoopResult.StopReason.TIME_LIMIT
+                || stopReason == ResearchLoopResult.StopReason.TIME_RESERVED_FOR_VERIFICATION
                 || stopReason == ResearchLoopResult.StopReason.TOKEN_LIMIT
                 || stopReason == ResearchLoopResult.StopReason.COST_LIMIT;
     }

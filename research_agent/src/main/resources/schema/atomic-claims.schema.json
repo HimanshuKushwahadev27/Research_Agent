@@ -10,8 +10,12 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["text", "evidence_quote"],
+        "required": ["note_id", "text", "evidence_quote"],
         "properties": {
+          "note_id": {
+            "type": "string",
+            "minLength": 1
+          },
           "text": {
             "type": "string",
             "minLength": 1

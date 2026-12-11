@@ -8,10 +8,10 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "research.loop")
 public class ResearchLoopProperties {
-    private int maxRounds = 3;
+    private int maxRounds = 2;
     private int maxConsecutiveNoProgressSearches = 3;
-    private int maxQueriesPerQuestion = 2;
-    private int maxPagesPerQuestion = 5;
+    private int maxQueriesPerQuestion = 1;
+    private int maxPagesPerQuestion = 3;
     private int maxConcurrentFetches = 4;
     private int maxChunksPerPage = 4;
 

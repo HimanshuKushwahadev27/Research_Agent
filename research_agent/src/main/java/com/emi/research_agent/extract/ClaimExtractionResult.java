@@ -9,11 +9,23 @@ public record ClaimExtractionResult(
         int notesProcessed,
         int notesRejected,
         int claimsRejected,
-        int modelFailures
+        int modelFailures,
+        int notesSkippedByLimit
 ) {
+    public ClaimExtractionResult(
+            Status status,
+            List<AtomicClaim> claims,
+            int notesProcessed,
+            int notesRejected,
+            int claimsRejected,
+            int modelFailures
+    ) {
+        this(status, claims, notesProcessed, notesRejected, claimsRejected, modelFailures, 0);
+    }
+
     public ClaimExtractionResult {
         if (status == null || notesProcessed < 0 || notesRejected < 0
-                || claimsRejected < 0 || modelFailures < 0) {
+                || claimsRejected < 0 || modelFailures < 0 || notesSkippedByLimit < 0) {
             throw new IllegalArgumentException("claim extraction result is invalid");
         }
         claims = List.copyOf(claims);
