@@ -2,8 +2,8 @@
 
 ## Tools used
 
-- **GitHub Copilot agent:** implementation, focused tests, debugging, and repository edits.
-- **Claude:** planning, debugging, prompt drafting, and review discussion.
+- **GitHub Copilot agent:** focused tests, debugging, and repository edits.
+- **Claude:** initial planning, debugging, prompt drafting, and review discussion.
 - **TODO(me): other tools used in development, prompts, or evaluation.**
 
 ## Concrete cases of wrong AI output
@@ -12,7 +12,4 @@
 2. **Evidence accounting and judge verdicts were wrong:** One implementation counted fetch status `SUCCESS` instead of `OK`, hiding successful fetches. Another collapsed independent-judge provider/budget failures into `supported=false`, producing 0/34. Trace/database evidence and replay checks led to real `OK` accounting and separate “not checked” reporting.
 3. **Apollo candidate list was lost:** Identification dropped candidates when the LLM returned `RESOLVED`, allowing an interactive Apollo run to produce a partial brief. Database/trace inspection showed `candidates=[]`; the fix built candidates from fetched search-result domains and enforced clarification for 2+ distinct domains when no website/country was supplied.
 
-## Human-authored or redesigned work
 
-- TODO(me): list parts designed, reviewed, or rewritten directly by the project author.
-- TODO(me): list any prompts or architecture decisions that were not AI-generated.
