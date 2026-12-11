@@ -93,7 +93,7 @@ Package responsibilities: `api` HTTP/SSE controllers; `identify` resolves or rej
 
 ## JSON output
 
-Top-level fields: `company_input`, `resolved_entity`, `status`, `limits`, `usage`, and exactly eight `sections`. A section has `key`, `status`, and `claims`. A claim has `id`, `text`, sources, verification, and optional conflict group. Each source includes URL, title, publisher, publication/retrieval dates, a verbatim quote, and offsets. See [brief.schema.json](src/main/resources/schema/brief.schema.json).
+Top-level fields: `company_input`, `resolved_entity`, `status`, `limits`, `usage`, and exactly eight `sections`. A section has `key`, `status`, and `claims`. A claim has `id`, `text`, sources, verification, and optional conflict group. Each source includes URL, title, publisher, publication/retrieval dates, a verbatim quote, and offsets. See [brief.schema.json](research_agent/src/main/resources/schema/brief.schema.json).
 
 ## Assumptions
 
