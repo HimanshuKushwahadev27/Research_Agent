@@ -1,118 +1,122 @@
-# Evaluation Report (Draft)
+# Evaluation Report
 
-> **Status:** The `eval` module, 18-company dataset, independent citation judge, report writers, and offline automated tests are complete. Live API evaluation runs and human spot-checks require `GEMINI_API_KEY`, `GROQ_API_KEY`, and `TAVILY_API_KEY` with network access and are marked `Pending live run` below.
+## Evaluation Scope
 
-## 1. Evaluation Set (`R11.1`, `R11.7`)
+The live evaluation was deliberately kept short and concise: a reduced set, not the full 18-company dataset. This was necessary because of the Gemini free-tier limits (500 requests/day and 15 RPM), Groq limits for `openai/gpt-oss-20b` (30 RPM, 1K RPD, 8K TPM, 200K TPD), and the project deadline.
 
-The dataset lives at `src/main/resources/eval/companies.json` and contains **18 companies**: **14 tuning/development cases** and **4 hold-out cases** (`holdout: true`) reserved for final unseen verification.
+### Companies actually run
 
-### Tuning / Development Set (14 companies)
+| Split | Companies actually run |
+|---|---|
+| Tuning set | `apollo-interactive` — Apollo; `fake-kestrel` — Kestrel Quantum Widgets Pvt Ltd |
+| Hold-out | None |
 
-| ID | Company | Category | Input Hints | Mode | Expected Outcome | Why Included |
-|---|---|---|---|---|---|---|
-| `infosys` | Infosys Limited | `LARGE_LISTED` | `https://www.infosys.com`, `IN` | Non-interactive | `COMPLETE` | Large listed Indian IT company with SEC/NSE filings and rich news |
-| `nvidia` | NVIDIA Corporation | `LARGE_LISTED` | `https://www.nvidia.com`, `US` | Non-interactive | `COMPLETE` | Large listed US semiconductor leader with clear public financials and competitors |
-| `hdfc-bank` | HDFC Bank | `LARGE_LISTED` | `https://www.hdfcbank.com`, `IN` | Non-interactive | `COMPLETE` | Large listed Indian bank testing post-merger entity and regulatory sources |
-| `razorpay` | Razorpay | `INDIAN_STARTUP` | `https://razorpay.com`, `IN` | Non-interactive | `COMPLETE` | Private Indian fintech unicorn; tests private financials handling and Indian press |
-| `zerodha` | Zerodha | `INDIAN_STARTUP` | `https://zerodha.com`, `IN` | Non-interactive | `COMPLETE` | Bootstrapped Indian brokerage with public regulatory/financial disclosures |
-| `postman` | Postman | `INDIAN_STARTUP` | `https://www.postman.com`, `IN` | Non-interactive | `COMPLETE` | Global SaaS platform founded in India; tests multi-region coverage |
-| `frappe` | Frappe Technologies | `SMALL_OR_NICHE` | `https://frappe.io`, `IN` | Non-interactive | `PARTIAL` | Small open-source ERPNext company; tests honest `not_found` gaps on thin sections |
-| `fyle` | Fyle | `SMALL_OR_NICHE` | `https://www.fylehq.com`, `IN` | Non-interactive | `PARTIAL` | Smaller B2B SaaS startup; tests selective coverage without guessing |
-| `tuple` | Tuple | `SMALL_OR_NICHE` | `https://tuple.app`, `US` | Non-interactive | `PARTIAL` | Small bootstrapped developer tool; private financials must not be estimated |
-| `apollo-interactive` | Apollo | `AMBIGUOUS_NAME` | None | Interactive | `NEEDS_CLARIFICATION` | Shared name (Apollo.io, Apollo Global, Apollo Hospitals); must ask user |
-| `mercury-non-interactive` | Mercury | `AMBIGUOUS_NAME` | `US` | Non-interactive | `COMPLETE` | Shared name (Mercury fintech, Mercury Systems); must pick best and list alternatives |
-| `vmware` | VMware | `ACQUIRED_OR_RENAMED` | `https://www.vmware.com`, `US` | Non-interactive | `COMPLETE` | Acquired by Broadcom; verifies dual-name/acquirer coverage |
-| `hashicorp` | HashiCorp | `ACQUIRED_OR_RENAMED` | `https://www.hashicorp.com`, `US` | Non-interactive | `COMPLETE` | Acquired by IBM; tests post-acquisition entity handling |
-| `fake-kestrel` | Kestrel Quantum Widgets Pvt Ltd | `NON_EXISTENT` | `IN` | Non-interactive | `NOT_FOUND` | Fabricated company; must return `NOT_FOUND` with no brief |
+The evidence for the two live runs is [results.json](eval-results/results.json), [results.csv](eval-results/results.csv), and [summary.md](eval-results/summary.md).
 
-### Hold-Out Group (4 companies, excluded during tuning)
+### Companies not run
 
-| ID | Company | Category | Input Hints | Mode | Expected Outcome | Why Included |
-|---|---|---|---|---|---|---|
-| `holdout-tcs` | Tata Consultancy Services | `LARGE_LISTED` | `https://www.tcs.com`, `IN` | Non-interactive | `COMPLETE` | Unseen large listed baseline |
-| `holdout-browserstack` | BrowserStack | `INDIAN_STARTUP` | `https://www.browserstack.com`, `IN` | Non-interactive | `COMPLETE` | Unseen Indian SaaS startup |
-| `holdout-aurora` | Aurora | `AMBIGUOUS_NAME` | None | Interactive | `NEEDS_CLARIFICATION` | Unseen ambiguous brand name |
-| `holdout-fake-vespera` | Vespera Hyperloop Dynamics Ltd | `NON_EXISTENT` | None | Non-interactive | `NOT_FOUND` | Unseen non-existent company |
+The remaining 16 of the 18 companies in [companies.json](src/main/resources/eval/companies.json) were not run:
 
-## 2. How to Run Evaluation (`R11.2`)
+- Infosys Limited, NVIDIA Corporation, HDFC Bank, Razorpay, Zerodha, Postman
+- Frappe Technologies, Fyle, Tuple
+- Mercury
+- VMware, HashiCorp
+- Tata Consultancy Services, BrowserStack, Aurora, Vespera Hyperloop Dynamics Ltd
 
-Run the full evaluation end-to-end with one command (requires valid `GEMINI_API_KEY`, `GROQ_API_KEY`, and `TAVILY_API_KEY` in the environment):
+The full 18-company dataset remains in `src/main/resources/eval/companies.json`. Once quota allows, rerun it from `research_agent/` with:
 
 ```bash
+EVAL_DATASET_PATH=classpath:eval/companies.json \
+EVAL_INCLUDE_HOLDOUT=true \
+EVAL_OUTPUT_DIR=eval-results \
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=eval
 ```
 
-Optional overrides via environment variables:
-- `EVAL_INCLUDE_HOLDOUT=false` — run only the 14 tuning companies during prompt/code iteration.
-- `EVAL_OUTPUT_DIR=eval-results` — output directory for `results.csv`, `results.json`, and `summary.md`.
-- `EVAL_INDEPENDENT_JUDGE=true` — enable/disable the independent Gemini citation re-check (`IndependentClaimJudge`).
+For tuning-only runs, set `EVAL_INCLUDE_HOLDOUT=false`. The independent judge can be enabled or disabled with `EVAL_INDEPENDENT_JUDGE=true|false`.
 
-## 3. Metric Definitions (`R11.3`, `R11.4`)
+With only two cases, percentages are small-sample indicators, not statistically meaningful rates. Counts are reported alongside every percentage. Independent judging sampled claims rather than checking every claim; the stage cap is 8 calls. The latest NVIDIA result reported 7/7 claims checked and 32 not checked; the recent reduced run checked 0 claims.
 
-| Metric | Definition |
-|---|---|
-| **Supported claim share** | `(claims confirmed SUPPORTED by IndependentClaimJudge) / (total claims in final briefs)`. The judge runs on Gemini (`geminiLlmClient`, distinct from the `GroqClaimVerifier` used during the pipeline) and verifies that each claim has `VerificationStatus.SUPPORTED`, a locatable quote in the stored `PageRecord`, and direct passage support at temperature `0.0`. |
-| **Unsupported claims in final** | Count of claims in final briefs that fail either the deterministic stored-quote check or the independent judge check. Target: `0`. |
-| **Section coverage** | Mean fraction of the 8 fixed brief sections (`overview` through `risks_red_flags`) with status `FOUND` or `PARTIAL` across cases expected to produce a brief. |
-| **Cost per brief** | Mean `estimatedCostUsd` across runs that produced a brief. |
-| **Time per brief** | Mean wall-clock `elapsedSeconds` across runs that produced a brief. |
-| **Correct `NOT_FOUND`** | Fraction of `NON_EXISTENT` cases ending in `RunState.NOT_FOUND` with no brief assembled. |
-| **Correct disambiguation** | Fraction of `AMBIGUOUS_NAME` / `ACQUIRED_OR_RENAMED` cases matching expected interactive clarification or non-interactive pick with alternatives listed. |
-| **Partial-run rate** | Fraction of produced briefs whose status is `PARTIAL`. |
-| **Conflicts detected** | Count of distinct `conflict_group_id` groups present in final briefs. |
-| **Failed-page rate** | `totalPagesFailed / (totalPagesFetched + totalPagesFailed)` across all tool calls. |
+## Recent reduced-run results
 
-## 4. Results Summary
+| ID | Actual state | Outcome | Judge | Coverage | Failed-page rate | Time |
+|---|---|---|---:|---:|---:|---:|
+| `apollo-interactive` | `AWAITING_USER` | PASS | 0/0 checked | 0/8 (0.0%) | 90.0% (9/10) | 16.239s |
+| `fake-kestrel` | `NOT_FOUND` | PASS | 0/0 checked | 0/8 (0.0%) | 28.6% (2/7) | 7.628s |
 
-### Offline Automated Verification
+Overall: 2/2 expected outcomes matched, 1/1 NOT_FOUND correct, 1/1 disambiguation correct, 11/17 fetches failed (64.7%). No briefs produced, so average cost and average time/coverage per brief are both over a brief count of N=0. `0/0 checked` means no claims were available to judge.
 
-- `EvaluationRunnerTest` and `IndependentClaimJudgeTest` exercise dataset loading, hold-out filtering, `IndependentClaimJudge`, metric aggregation, and CSV/JSON/Markdown report generation against mocked `ResearchRunService`, `ResearchStore`, and `LlmClient` fixtures (`0` unsupported claims in mock pass, `100%` outcome match across the 4-case fixture).
+## Failure Analysis
 
-### Live API Run Table (Pending Live Execution)
+### 1. 404 on every Gemini call
 
-| Split | Cases | Outcome Match | Supported Claim Share | Unsupported in Final | Avg Section Coverage | Avg Cost / Brief | Avg Time / Brief | `NOT_FOUND` Accuracy | Disambiguation Accuracy | Partial-Run Rate | Conflicts | Failed-Page Rate |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Overall (18) | Pending live run | — | — | — | — | — | — | — | — | — | — | — |
-| Dev / Tuning (14) | Pending live run | — | — | — | — | — | — | — | — | — | — | — |
-| Hold-Out (4) | Pending live run | — | — | — | — | — | — | — | — | — | — | — |
+- **Symptom:** Before the fix, 0 claims were produced across the cases: Gemini console showed 8× 404 and 1× 503, with 0 output tokens.
+- **Root cause:** `gemini-2.5-flash` had been retired for new users, and a stale `GEMINI_MODEL` shell variable overrode `.env`.
+- **Fix:** Switched the model default to `gemini-3.5-flash-lite`, cleared the shell override, and added Gemini response logging for model/URI and sanitized non-2xx bodies.
+- **Before -> After:** 404 responses blocked all calls -> later Gemini calls returned HTTP 200.
+- **Lesson:** Log the resolved provider, model, URI, and response status before treating provider failures as extraction or claim failures.
 
-## 5. Manual Review Protocol & Notes (`R11.5`)
+### 2. Failed-page rate reported as 100%
 
-After running the live evaluation suite, open `eval-results/summary.md` and manually spot-check at least **5 briefs** (~20 claims per brief) by opening every cited source URL in a browser and recording:
+- **Symptom:** The first full run reported a 100% failed-page rate (138/138), despite successful fetch traces.
+- **Root cause:** `ResearchRunService` counted only trace status `SUCCESS`, while fetch outcomes use `OK`, `HTTP_ERROR`, `TOO_LARGE`, `UNSAFE_URL`, and other statuses. A database check showed 156 `OK` fetches out of 261 fetches.
+- **Fix:** Updated `ResearchRunService` fetch accounting to count `OK` as successful and every other outcome as failed.
+- **Before -> After:** 138/138 (100%) -> 9/38 (23.7%) and 2/18 (11.1%) on NVIDIA runs. Guarded by [ResearchRunServiceTest](src/test/java/com/emi/research_agent/orchestrator/ResearchRunServiceTest.java).
+- **Lesson:** Evaluation percentages must aggregate the provider trace's real outcome enum, not an assumed generic status.
 
-| Brief ID | Sampled Claims | Manually Supported | Precision | Errors Found (Citation / Number / Date / Scope) |
-|---|---|---|---|---|
-| `infosys` | 0 / 20 (pending live run) | — | — | — |
-| `nvidia` | 0 / 20 (pending live run) | — | — | — |
-| `razorpay` | 0 / 20 (pending live run) | — | — | — |
-| `frappe` | 0 / 20 (pending live run) | — | — | — |
-| `vmware` | 0 / 20 (pending live run) | — | — | — |
+### 3. Zero briefs from time/rate-limit exhaustion
 
-## 6. Failure Analysis and Fixes (`R11.6`)
+- **Symptom:** One NVIDIA run extracted 76 claims, but 81/98 extraction calls and all 16 Groq verification batches failed with `Run time limit reached`; the brief was empty.
+- **Root cause:** Per-note extraction generated too many calls, and retries plus verification repeatedly consumed the 300-second budget.
+- **Fix:** Added Retry-After-aware bounded retries, Gemini and Groq minimum-interval limiters, batched extraction, extraction/research/verification reserves, and an eval-only 900-second profile. Verification failures are reported as unverified rather than removed.
+- **Before -> After:** 76 extracted claims, 81/98 extraction calls failed, 16/16 verifier batches failed, 0 final claims -> 66 claims extracted in ~9 calls and 39 supported.
+- **Lesson:** Preserve verification and assembly time separately, and distinguish provider failure from an unsupported claim.
 
-The following real failures were identified in the codebase during Phase 10/11 verification, fixed in code, and covered by regression tests:
+### 4. Independent judge scored 0/34 supported
 
-1. **Non-interactive disambiguation dropped alternative candidates from the brief (`R3.4` / `R11.4`)**
-   - **Failure:** `ResearchRunService.resolveNonInteractive` cleared `candidates` to `List.of()` and wrote only `"Selected the highest-ranked candidate in non-interactive mode: <name>"`, losing the rejected alternatives in the final brief's `resolved_entity.selection_reason`.
-   - **Fix:** Updated `ResearchRunService.resolveNonInteractive` to append `"Alternatives considered: <name> (<domain>), ..."` to both `selectionReason` and the run explanation.
-   - **Before / After:** Before: `0/1` non-interactive disambiguation cases listed alternatives in the brief. After: verified in `ResearchRunServiceTest.nonInteractiveModeListsAlternativeCandidatesInBriefReason` and `EvaluationRunnerTest` (`100%` disambiguation check on fixture).
+- **Symptom:** The Groq verifier marked claims `SUPPORTED`, but replay through the independent judge returned 0/34.
+- **Root cause:** Judge calls ran in the exhausted `RESEARCH` budget phase, provider/budget failures were collapsed into `supported=false`, and failures were not separated from explicit rejections or missing passages.
+- **Fix:** Added terminal-run finalization budget restoration, shared `EvidenceQuoteLocator`, "not checked" reporting, and removed unsupported JSON Schema keywords. Provider/budget failures are excluded from unsupported counts.
+- **Before -> After:** Replay: 0/34 SUPPORTED -> 34/34 SUPPORTED. Latest run: 7/7 checked and 32 not checked (8-call judge cap). Guarded by [IndependentClaimJudgeTest](src/test/java/com/emi/research_agent/eval/IndependentClaimJudgeTest.java).
+- **Lesson:** “Not checked” is honest; it must never be rewritten as an unsupported verdict.
 
-2. **SSE stream closed prematurely after `clarify` and `resume` (`R10.2`)**
-   - **Failure:** `ResearchRunService.clarify` and `prepareResume` transition the run to `RunState.INTERRUPTED` before dispatching execution on virtual threads. `RunEventsController.isTerminal` treated `INTERRUPTED` as terminal, causing `/api/runs/{id}/events` to replay the prior `RUN_DONE` event and close the `SseEmitter` before resumed progress arrived.
-   - **Fix:** Removed `RunState.INTERRUPTED` from `RunEventsController.isTerminal(...)` so resumed/clarified runs stay open and stream live progress until a true terminal or `AWAITING_USER` state is reached.
-   - **Before / After:** Before: `/events` on an `INTERRUPTED` run terminated immediately with the old `RUN_DONE`. After: verified in `SseEventsTest.keepsStreamOpenAcrossInterruptedResumeUntilNewRunDone` (old `RUN_DONE` skipped on replay, live resumed events streamed, closed on new `RUN_DONE`).
+### 5. Daily quota exhaustion caused further calls
 
-3. **`SecretRedactor` dropped `secret`/`password` fields and corrupted `*Key` JSON fields (`R9.7` / `R10.4`)**
-   - **Failure:** A regex refactor removed `secret` and `password` from JSON redaction and omitted word boundaries before `key|token`, leaving `{"secret":"...","password":"..."}` exposed while redacting unrelated keys like `stepKey`.
-   - **Fix:** Added `(?<![A-Za-z0-9_])` lookbehind boundaries and restored `secret`, `password`, and `access_token` in `SecretRedactor`.
-   - **Before / After:** Before: `secret`/`password` leaked and `stepKey` was redacted. After: verified in `TraceExportTest.redactsAuthorizationAndApiKeyValuesInTraceExport` (`SECRET`, `TOPSECRET`, `PASS123`, `abc123`, `private` absent; `safe-step` preserved).
+- **Symptom:** Gemini's free-tier quota could be exhausted while later calls continued to reach the provider.
+- **Root cause:** A daily-quota `429` result was not latched per model, and no stage/total call accounting prevented later runs or stages from consuming calls.
+- **Fix:** Added per-model quota latch, 70-call per-run budget, stage caps (identify 6, research 40, extract 12, judge 8), eval early-stop, and failed-stage checkpoint gating.
+- **Before -> After:** Repeated calls after exhausted quota -> the next exhausted run used 1 call, ended in about 8 seconds, and returned `PARTIAL: provider daily quota exhausted`.
+- **Lesson:** Quota state is provider/model state, not only a run-local HTTP retry outcome.
 
-4. **Trace viewer failed to highlight injection and SSRF rows (`R10.4`)**
-   - **Failure:** `src/main/resources/static/trace.js` checked for `INJECTION_FLAGGED` and `BLOCKED_SSRF`, whereas `ResearchLoopService`/`CompanyIdentificationService` record `WEB_CONTENT_INJECTION_SCAN` with `status="FLAGGED"`, and `TracedPageFetcher`/`HttpPageFetcher` record `status="UNSAFE_URL"`.
-   - **Fix:** Updated `trace.js` to highlight `WEB_CONTENT_INJECTION_SCAN` + `FLAGGED` with `.trace-warning` and `UNSAFE_URL` with `.trace-blocked`.
-   - **Before / After:** Before: `0/2` real safety trace event shapes received their dedicated row highlight in `trace.html`. After: `2/2` highlight conditions match the emitted `TraceEventRecord` payloads.
+### 6. Interactive Apollo ran the full pipeline
 
-5. **`ApiExceptionHandler` returned `500` on missing static paths and wrong HTTP methods (`R10.5`)**
-   - **Failure:** A catch-all `@ExceptionHandler(Exception.class)` intercepted Spring MVC `ErrorResponse` exceptions (`NoResourceFoundException`, `HttpRequestMethodNotSupportedException`) and returned `500 Internal Server Error`.
-   - **Fix:** Added `ErrorResponse` handling in `ApiExceptionHandler.unexpected` so Spring MVC HTTP errors preserve their true status code (e.g. `404`, `405`) in `application/problem+json`.
-   - **Before / After:** Before: `POST /api/runs/{id}` returned `500`. After: verified in `RunApiTest.returns405MethodNotAllowedAsProblemJsonInsteadOf500` (`405` `application/problem+json`).
+- **Symptom:** Interactive `Apollo` was expected to return `NEEDS_CLARIFICATION`, but it ran for 409 seconds and returned `PARTIAL`.
+- **Root cause:** `CompanyIdentificationService` stored a resolved Apollo.io identity with `candidates=[]`, and the orchestration cleared the ambiguity instead of awaiting a choice. Stored run `575aadc7-f4a3-4e9e-b59a-a837f20c1f3d` had `nonInteractive=false`.
+- **Fix:** Build candidates from fetched search-result domains; in interactive mode with no website/country hint and 2+ distinct domains, return `AWAITING_USER` with the candidate list.
+- **Before -> After:** 409-second PARTIAL run -> PASS in 16.239 seconds, `AWAITING_USER`, no brief. Guarded by [ResearchRunServiceTest](src/test/java/com/emi/research_agent/orchestrator/ResearchRunServiceTest.java), [CompanyIdentificationServiceTest](src/test/java/com/emi/research_agent/identify/CompanyIdentificationServiceTest.java), and [EvaluationRunnerTest](src/test/java/com/emi/research_agent/eval/EvaluationRunnerTest.java). The offline suite passed 135 tests.
+- **Lesson:** Ambiguity is a terminal identification outcome when the user input provides no disambiguating hints.
+
+## Metric Notes
+
+- **Failed-page rate:** `pagesFailed / (pagesFetched + pagesFailed)`. Every outcome other than `OK` counts as failed, including `UNSAFE_URL`.
+- **Identification-only cases:** Apollo and Kestrel have small page denominators and no briefs; their percentages are not broad coverage estimates.
+- **Average cost, time, and coverage per brief:** These averages include only cases that produced a brief. The current reduced result set has N=0 briefs, so no brief-average figures are reported.
+
+## Known Issues Identified but Not Fixed
+
+The NVIDIA brief review identified the following issues. They are marked `not fixed due to time`.
+
+| Issue | Suspected cause | Proposed fix |
+|---|---|---|
+| Four of eight sections are empty | Tokens were spent on the first sections with no per-section minimum allocation | Reserve a minimum note/claim budget for each section |
+| Low-quality sources include aggregators/social pages | Empty `blocked-domains` list and weak source-quality ranking | Add a source allow/block policy and ranking penalties |
+| Near-duplicate claims are not merged | Board/chair/hyperscaler facts are extracted as separate claims | Add claim entity and semantic deduplication after extraction |
+| Claim fragments lack a named subject | Sentence/chunk splitting drops subject context | Extract subject-preserving atomic claims or repair context before extraction |
+| Citations split names, for example `Harvey C. [7] Jones` | Citation insertion follows sentence offsets without word-boundary awareness | Insert citations after complete names/sentences, then re-verify offsets |
+| Possible UTF-8 mojibake in `brief.md` | Encoding mismatch in source text or Markdown assembly | Normalize source text and enforce UTF-8 end-to-end |
+
+## Free-Tier Constraints
+
+- **Gemini:** 500 requests/day and 15 RPM.
+- **Groq `openai/gpt-oss-20b`:** 30 RPM, 1K RPD, 8K TPM, 200K TPD.
+
+These limits shaped the reduced two-case live evaluation, use of staged call caps, batched extraction, provider rate limiters, and judge sampling. They do not change the expected outcomes or metrics in [companies.json](src/main/resources/eval/companies.json).
