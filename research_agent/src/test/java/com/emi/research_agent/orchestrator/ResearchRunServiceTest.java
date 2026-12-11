@@ -36,9 +36,57 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class ResearchRunServiceTest {
+    @Test
+    void countsOkFetchOutcomesAsSuccessfulPages() throws Exception {
+        var store = new TestResearchStore();
+        UUID runId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-06-01T00:00:00Z");
+        Clock clock = () -> now;
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        var request = new ResearchRunRequest(
+                new Brief.CompanyInput("Example Company", null, "US"),
+                new Brief.Limits(10_000, BigDecimal.ONE, 60));
+        store.createRun(new ResearchStore.RunRecord(
+                runId,
+                mapper.writeValueAsString(request.companyInput()),
+                mapper.writeValueAsString(request),
+                null,
+                RunState.COMPLETED,
+                now,
+                now));
+        store.saveTraceEvent(fetchEvent(runId, "page-1", "OK", now));
+        store.saveTraceEvent(fetchEvent(runId, "page-2", "HTTP_ERROR", now));
+        store.saveTraceEvent(fetchEvent(runId, "page-3", "OK", now));
+        var properties = new ToolClientProperties(
+                null, null, null, null, null,
+                new ToolClientProperties.PricingConfig(Map.of()));
+        BudgetManager budget = spy(new InMemoryBudgetManager(properties, clock, new RunBudgetProperties()));
+        var service = new ResearchRunService(
+                mock(CompanyIdentificationService.class),
+                mock(ResearchLoopService.class),
+                mock(ClaimExtractionService.class),
+                mock(ClaimVerificationService.class),
+                mock(BriefAssembler.class),
+                store,
+                budget,
+                new RunBudgetProperties(),
+                new RunCancellationRegistry(),
+                mapper,
+                clock,
+                mock(ResearchProgressPublisher.class),
+                new SecretRedactor());
+
+        var usage = service.status(runId).usage();
+
+        assertThat(usage.pagesFetched()).isEqualTo(2);
+        assertThat(usage.pagesFailed()).isEqualTo(1);
+        verify(budget).setPhase(runId, BudgetManager.Phase.FINALIZATION);
+    }
+
     @Test
     void resumesFromSavedStagesWithoutRepeatingCompletedServices() {
         var store = new TestResearchStore();
@@ -233,6 +281,7 @@ class ResearchRunServiceTest {
     private static final class TestResearchStore implements ResearchStore {
         private final Map<UUID, RunRecord> runs = new ConcurrentHashMap<>();
         private final Map<String, StepRecord> steps = new ConcurrentHashMap<>();
+        private final List<TraceEventRecord> traceEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
 
         @Override
         public void createRun(RunRecord run) {
@@ -303,11 +352,22 @@ class ResearchRunServiceTest {
 
         @Override
         public void saveTraceEvent(TraceEventRecord event) {
+            traceEvents.add(event);
         }
 
         @Override
         public List<TraceEventRecord> findTraceEvents(UUID runId) {
-            return List.of();
+            return traceEvents.stream().filter(event -> event.runId().equals(runId)).toList();
         }
+    }
+
+    private static ResearchStore.TraceEventRecord fetchEvent(
+            UUID runId,
+            String pageKey,
+            String status,
+            Instant at
+    ) {
+        return new ResearchStore.TraceEventRecord(
+                UUID.randomUUID(), runId, "PAGE_FETCH", "page-fetch", pageKey, "{}", 0, 0, 1, status, null, at);
     }
 }

@@ -495,13 +495,17 @@ public class ResearchRunService {
                 .filter(event -> event.tool().equals("page-fetch") || event.tool().equals("page-cache"))
                 .collect(java.util.stream.Collectors.groupingBy(ResearchStore.TraceEventRecord::inputJson));
         int fetched = (int) pageCalls.values().stream()
-                .filter(page -> page.stream().anyMatch(event -> event.status().equals("SUCCESS")))
+                .filter(page -> page.stream().anyMatch(event -> isSuccessfulFetchStatus(event.status())))
                 .count();
         int failed = (int) pageCalls.values().stream()
-                .filter(page -> page.stream().noneMatch(event -> event.status().equals("SUCCESS")))
+                .filter(page -> page.stream().noneMatch(event -> isSuccessfulFetchStatus(event.status())))
                 .count();
         long elapsedMillis = Math.max(0, clock.instant().toEpochMilli() - startedAt.toEpochMilli());
         return budgetManager.report(runId, elapsedMillis, searches, fetched, failed);
+    }
+
+    private boolean isSuccessfulFetchStatus(String status) {
+        return status.equals("OK") || status.equals("SUCCESS");
     }
 
     private void updateState(UUID runId, RunState state) {

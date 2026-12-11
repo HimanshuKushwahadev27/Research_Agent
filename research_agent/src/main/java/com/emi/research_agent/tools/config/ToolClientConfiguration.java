@@ -6,6 +6,7 @@ import com.emi.research_agent.budget.RunBudgetProperties;
 import com.emi.research_agent.orchestrator.RunCancellationRegistry;
 import com.emi.research_agent.safety.FetchUrlGuard;
 import com.emi.research_agent.store.ResearchStore;
+import com.emi.research_agent.trace.SecretRedactor;
 import com.emi.research_agent.trace.ToolCallRecorder;
 import com.emi.research_agent.tools.chunking.PageChunker;
 import com.emi.research_agent.tools.common.Clock;
@@ -64,11 +65,13 @@ public class ToolClientConfiguration {
             RunCancellationRegistry cancellationRegistry,
             ProviderCircuitBreaker circuitBreaker,
             ResearchStore researchStore,
-            Clock clock
+            Clock clock,
+            SecretRedactor secretRedactor
     ) {
         return new TracedLlmClient(
                 "gemini",
-                new GeminiLlmClient(toolHttpClient, objectMapper, properties.gemini()),
+                new GeminiLlmClient(
+                        toolHttpClient, objectMapper, properties.gemini(), secretRedactor, clock, budgetManager),
                 recorder,
                 budgetManager,
                 properties.retry(),
@@ -90,11 +93,13 @@ public class ToolClientConfiguration {
             RunCancellationRegistry cancellationRegistry,
             ProviderCircuitBreaker circuitBreaker,
             ResearchStore researchStore,
-            Clock clock
+            Clock clock,
+            SecretRedactor secretRedactor
     ) {
         return new TracedLlmClient(
                 "groq",
-                new GroqLlmClient(toolHttpClient, objectMapper, properties.groq()),
+                new GroqLlmClient(
+                        toolHttpClient, objectMapper, properties.groq(), secretRedactor, clock, budgetManager),
                 recorder,
                 budgetManager,
                 properties.retry(),

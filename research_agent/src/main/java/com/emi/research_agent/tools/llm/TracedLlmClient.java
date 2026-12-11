@@ -13,17 +13,22 @@ import com.emi.research_agent.tools.dto.request.LlmRequest;
 import com.emi.research_agent.tools.dto.response.LlmResponse;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
-@RequiredArgsConstructor 
-// A wrapper around an LLM client that records the request and response for tracing and charges the budget manager for the tokens used.
+@Slf4j
+@RequiredArgsConstructor
 public class TracedLlmClient implements LlmClient {
+    private static final int MAX_ATTEMPTS = 3;
+    private static final Duration MAX_RETRY_WAIT = Duration.ofSeconds(60);
     private final String toolName;
     private final LlmClient delegate;
     private final ToolCallRecorder recorder;
@@ -51,19 +56,30 @@ public class TracedLlmClient implements LlmClient {
             return tracedResponse;
         }
 
+        String quotaModel = quotaModel(request.model());
+        if (budgetManager.isDailyQuotaExhausted(quotaModel)) {
+            throw dailyQuotaFailure(quotaModel);
+        }
+
+        int maxAttempts = Math.max(1, Math.min(MAX_ATTEMPTS, retry.maxAttempts()));
         for (int attempt = 1; ; attempt++) {
             boolean breakerEntered = false;
+            boolean budgetReserved = false;
             try {
                 cancellationRegistry.check(request.runId());
                 long estimatedInputTokens = (request.systemPrompt().length()
                         + request.userPrompt().length()
                         + request.jsonSchema().toString().length() + 3L) / 4L;
-                budgetManager.checkBeforeCall(
+                budgetManager.reserveCall(
                         request.runId(), toolName, request.model(), estimatedInputTokens, request.maxOutputTokens());
+                budgetReserved = true;
                 circuitBreaker.beforeCall(toolName);
                 breakerEntered = true;
                 var response = recorder.record(
-                        request.runId(), toolName, request, () -> delegate.generateJson(request));
+                        request.runId(), toolName, request, () -> {
+                            budgetManager.commitCallReservation(request.runId());
+                            return delegate.generateJson(request);
+                        });
                 budgetManager.charge(
                         request.runId(), toolName, response.model(), response.inputTokens(), response.outputTokens());
                 circuitBreaker.recordSuccess(toolName);
@@ -71,15 +87,65 @@ public class TracedLlmClient implements LlmClient {
                 saveCheckpoint(request.runId(), stepKey, inputHash, response);
                 return response;
             } catch (ProviderException exception) {
-                if (breakerEntered) {
-                    circuitBreaker.recordFailure(toolName);
+                if (exception.dailyQuotaExhausted()) {
+                    budgetManager.latchDailyQuotaExhausted(quotaModel);
                 }
-                if (!exception.retryable() || attempt >= retry.maxAttempts()) {
+                if (breakerEntered) {
+                    if (exception.statusCode() == 429
+                            || (exception.retryable() && attempt < maxAttempts)) {
+                        circuitBreaker.releaseProbe(toolName);
+                    } else {
+                        circuitBreaker.recordFailure(toolName);
+                    }
+                }
+                if (exception.dailyQuotaExhausted()
+                        || !exception.retryable()
+                        || attempt >= maxAttempts) {
                     throw exception;
                 }
-                pauseBeforeRetry(attempt);
+                Duration delay = retryDelay(exception, attempt);
+                if (exception.retryAfter() != null && exception.retryAfter().compareTo(MAX_RETRY_WAIT) > 0) {
+                    log.warn("Provider retry stopped provider={} status={} retryAfter={} maximum={}",
+                            toolName, exception.statusCode(), exception.retryAfter(), MAX_RETRY_WAIT);
+                    throw new ProviderException(
+                            "Provider requested a retry delay longer than 60 seconds",
+                            false,
+                            exception.statusCode(),
+                            exception.retryAfter(),
+                            false,
+                            exception);
+                }
+                var remainingTime = budgetManager.remainingTime(request.runId());
+                if (remainingTime.isPresent()
+                        && (remainingTime.get().isZero() || delay.compareTo(remainingTime.get()) >= 0)) {
+                    throw new com.emi.research_agent.budget.RunBudgetLimitException(
+                            com.emi.research_agent.budget.RunBudgetLimitException.Limit.TIME);
+                }
+                log.info("Provider retry provider={} status={} attempt={}/{} delay={}",
+                        toolName, exception.statusCode(), attempt, maxAttempts, delay);
+                budgetManager.releaseCallReservation(request.runId());
+                budgetReserved = false;
+                pauseBeforeRetry(delay);
+            } finally {
+                if (budgetReserved) {
+                    budgetManager.releaseCallReservation(request.runId());
+                }
             }
         }
+    }
+
+    private String quotaModel(String model) {
+        return model == null || model.isBlank() ? toolName : model;
+    }
+
+    private ProviderException dailyQuotaFailure(String model) {
+        return new ProviderException(
+                "Daily quota is already exhausted for model " + model,
+                false,
+                429,
+                null,
+                true,
+                null);
     }
 
     private LlmResponse findTracedResponse(UUID runId, String inputJson) {
@@ -131,15 +197,22 @@ public class TracedLlmClient implements LlmClient {
         }
     }
 
-    private void pauseBeforeRetry(int attempt) {
+    private Duration retryDelay(ProviderException exception, int attempt) {
+        if (exception.retryAfter() != null) {
+            return exception.retryAfter();
+        }
         long multiplier = 1L << Math.min(attempt - 1, 20);
-        long baseDelay = retry.initialDelay().toMillis();
-        long maxDelay = retry.maxDelay().toMillis();
-        long delay = baseDelay == 0 || maxDelay == 0
+        long baseDelay = Math.min(retry.initialDelay().toMillis(), MAX_RETRY_WAIT.toMillis());
+        long maxDelay = Math.min(retry.maxDelay().toMillis(), MAX_RETRY_WAIT.toMillis());
+        long delayMillis = baseDelay == 0 || maxDelay == 0
                 ? 0
                 : baseDelay > maxDelay / multiplier ? maxDelay : baseDelay * multiplier;
+        return Duration.ofMillis(delayMillis);
+    }
+
+    private void pauseBeforeRetry(Duration delay) {
         try {
-            Thread.sleep(delay);
+            TimeUnit.NANOSECONDS.sleep(delay.toNanos());
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new ProviderException("Provider retry was interrupted", false, exception);

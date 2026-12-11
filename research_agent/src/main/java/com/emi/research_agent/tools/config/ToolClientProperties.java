@@ -1,6 +1,7 @@
 package com.emi.research_agent.tools.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -23,8 +24,34 @@ public record ToolClientProperties(
             String baseUrl,
             String model,
             Duration timeout,
-            int maxOutputTokens
+            int maxOutputTokens,
+            Duration minInterval,
+            int maxTokensPerMinute
     ) {
+        public ProviderConfig(
+                String apiKey,
+                String baseUrl,
+                String model,
+                Duration timeout,
+                int maxOutputTokens
+        ) {
+            this(apiKey, baseUrl, model, timeout, maxOutputTokens, null, 0);
+        }
+
+        @ConstructorBinding
+        public ProviderConfig {
+            if (minInterval == null) {
+                minInterval = model != null && model.toLowerCase().contains("gemini")
+                        ? Duration.ofMillis(4500)
+                        : Duration.ofSeconds(2);
+            }
+            if (maxTokensPerMinute < 0) {
+                throw new IllegalArgumentException("provider token rate limit cannot be negative");
+            }
+            if (maxTokensPerMinute == 0 && model != null && model.contains("gpt-oss-20b")) {
+                maxTokensPerMinute = 6000;
+            }
+        }
     }
 
     public record TavilyConfig(

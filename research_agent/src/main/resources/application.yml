@@ -41,12 +41,15 @@ research:
       model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
       timeout: 45s
       max-output-tokens: 4096
+      min-interval: 4500ms
     groq:
       api-key: ${GROQ_API_KEY:}
       base-url: https://api.groq.com/openai/v1
       model: ${GROQ_VERIFIER_MODEL:openai/gpt-oss-20b}
       timeout: 45s
       max-output-tokens: 2048
+      min-interval: 2s
+      max-tokens-per-minute: 6000
     tavily:
       api-key: ${TAVILY_API_KEY:}
       base-url: https://api.tavily.com/search

@@ -52,6 +52,13 @@ public class ProviderCircuitBreaker {
         }
     }
 
+    public synchronized void releaseProbe(String provider) {
+        State state = states.get(provider);
+        if (state != null) {
+            state.probeInProgress = false;
+        }
+    }
+
     private static final class State {
         private int failures;
         private Instant openUntil;
