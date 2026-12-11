@@ -30,12 +30,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.net.URI;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -75,38 +78,152 @@ public class ResearchRunService {
         return execute(run.id(), withDefaults(request));
     }
 
-    private CompanyIdentificationResult resolveNonInteractive(
+    private CompanyIdentificationResult resolveIdentity(
             ResearchRunRequest request,
             CompanyIdentificationResult identity
     ) {
-        if (!request.nonInteractive()
-                || identity.status() != CompanyIdentificationResult.Status.NEEDS_CLARIFICATION
-                || identity.candidates().isEmpty()) {
-            return identity;
+        List<CompanyIdentificationResult.Identity> candidates = identityCandidates(identity);
+        String websiteDomain = normalizedDomain(request.companyInput().website());
+        if (!websiteDomain.isBlank()) {
+            Optional<CompanyIdentificationResult.Identity> websiteMatch = candidates.stream()
+                    .filter(candidate -> candidateDomain(candidate).equals(websiteDomain))
+                    .findFirst();
+            if (websiteMatch.isPresent()) {
+                return resolvedWithAlternatives(
+                        websiteMatch.get(), candidates,
+                        "Selected the candidate matching the supplied website.");
+            }
         }
-        CompanyIdentificationResult.Identity selected = identity.candidates().getFirst();
-        String alternatives = identity.candidates().stream()
-                .skip(1)
+
+        if (!request.nonInteractive()
+                && hasNoIdentityHints(request.companyInput())
+                && distinctCandidateDomains(candidates) >= 2) {
+            return new CompanyIdentificationResult(
+                    CompanyIdentificationResult.Status.NEEDS_CLARIFICATION,
+                    null,
+                    candidates,
+                    "Multiple plausible candidates with different domains match the company name.");
+        }
+
+        if (request.nonInteractive()) {
+            if (identity.status() == CompanyIdentificationResult.Status.NEEDS_CLARIFICATION
+                    && !candidates.isEmpty()) {
+                return resolvedWithAlternatives(
+                        candidates.getFirst(),
+                        candidates,
+                        "Selected the highest-ranked candidate in non-interactive mode.");
+            }
+            if (identity.status() == CompanyIdentificationResult.Status.RESOLVED
+                    && identity.resolvedEntity() != null) {
+                return resolvedWithAlternatives(
+                        identity.resolvedEntity(),
+                        candidates,
+                        "Selected the best-supported candidate in non-interactive mode.");
+            }
+        }
+
+        if (identity.status() == CompanyIdentificationResult.Status.NEEDS_CLARIFICATION
+                && !candidates.equals(identity.candidates())) {
+            return new CompanyIdentificationResult(
+                    identity.status(), null, candidates, identity.explanation());
+        }
+        return identity;
+    }
+
+    private List<CompanyIdentificationResult.Identity> identityCandidates(
+            CompanyIdentificationResult identity
+    ) {
+        Map<String, CompanyIdentificationResult.Identity> candidates = new LinkedHashMap<>();
+        for (CompanyIdentificationResult.Identity candidate : identity.candidates()) {
+            candidates.putIfAbsent(candidateKey(candidate), candidate);
+        }
+        if (identity.resolvedEntity() != null) {
+            candidates.putIfAbsent(candidateKey(identity.resolvedEntity()), identity.resolvedEntity());
+        }
+        return List.copyOf(candidates.values());
+    }
+
+    private String candidateKey(CompanyIdentificationResult.Identity candidate) {
+        String domain = candidateDomain(candidate);
+        return domain.isBlank()
+                ? "name:" + candidate.canonicalName().strip().toLowerCase(Locale.ROOT)
+                : "domain:" + domain;
+    }
+
+    private long distinctCandidateDomains(List<CompanyIdentificationResult.Identity> candidates) {
+        return candidates.stream()
+                .map(this::candidateDomain)
+                .filter(domain -> !domain.isBlank())
+                .distinct()
+                .count();
+    }
+
+    private String candidateDomain(CompanyIdentificationResult.Identity candidate) {
+        String domain = normalizedDomain(candidate.domain());
+        if (!domain.isBlank()) {
+            return domain;
+        }
+        return candidate.evidence().stream()
+                .map(CompanyIdentificationResult.Evidence::url)
+                .map(this::normalizedDomain)
+                .filter(value -> !value.isBlank())
+                .findFirst()
+                .orElse("");
+    }
+
+    private String normalizedDomain(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        try {
+            String uriValue = value.contains("://") ? value : "https://" + value;
+            String host = URI.create(uriValue).getHost();
+            if (host == null) {
+                return "";
+            }
+            host = host.toLowerCase(Locale.ROOT);
+            return host.startsWith("www.") ? host.substring(4) : host;
+        } catch (IllegalArgumentException exception) {
+            return "";
+        }
+    }
+
+    private boolean hasNoIdentityHints(Brief.CompanyInput input) {
+        return (input.website() == null || input.website().isBlank())
+                && (input.country() == null || input.country().isBlank());
+    }
+
+    private CompanyIdentificationResult resolvedWithAlternatives(
+            CompanyIdentificationResult.Identity selected,
+            List<CompanyIdentificationResult.Identity> candidates,
+            String reason
+    ) {
+        String selectedDomain = candidateDomain(selected);
+        String alternatives = candidates.stream()
+                .filter(candidate -> !candidateDomain(candidate).equals(selectedDomain))
                 .map(candidate -> candidate.domain() != null && !candidate.domain().isBlank()
                         ? candidate.canonicalName() + " (" + candidate.domain() + ")"
                         : candidate.canonicalName())
+                .distinct()
                 .collect(java.util.stream.Collectors.joining(", "));
-        String reason = "Selected the highest-ranked candidate in non-interactive mode: "
-                + selected.canonicalName()
+        String selectedReason = selected.selectionReason();
+        String explanation = reason + " " + selected.canonicalName()
                 + (alternatives.isBlank() ? "." : ". Alternatives considered: " + alternatives + ".");
-        var selectedWithAlternatives = new CompanyIdentificationResult.Identity(
-                selected.canonicalName(),
-                selected.domain(),
-                selected.country(),
-                selected.selectionReason() + (alternatives.isBlank()
-                        ? ""
-                        : " Alternatives considered: " + alternatives + "."),
-                selected.evidence());
+        if (!alternatives.isBlank()) {
+            selectedReason += " Alternatives considered: " + alternatives + ".";
+        }
+        CompanyIdentificationResult.Identity selectedWithAlternatives =
+                new CompanyIdentificationResult.Identity(
+                        selected.canonicalName(),
+                        selected.domain(),
+                        selected.country(),
+                        selectedReason,
+                        selected.evidence());
         return new CompanyIdentificationResult(
                 CompanyIdentificationResult.Status.RESOLVED,
                 selectedWithAlternatives,
                 List.of(),
-                reason);
+                explanation);
     }
 
     public ResearchStore.RunRecord create(ResearchRunRequest request) {
@@ -314,7 +431,7 @@ public class ResearchRunService {
             CompanyIdentificationResult identity = stage(
                     runId, IDENTIFICATION_STEP, RunState.IDENTIFYING, request,
                     CompanyIdentificationResult.class,
-                    () -> resolveNonInteractive(
+                    () -> resolveIdentity(
                             request,
                             identificationService.identify(runId, request.companyInput())));
             if (identity.status() != CompanyIdentificationResult.Status.RESOLVED) {

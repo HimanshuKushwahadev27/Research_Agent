@@ -141,6 +141,54 @@ class CompanyIdentificationServiceTest {
     }
 
     @Test
+    void buildsResolvedCandidatesFromDistinctSearchDomainsInsteadOfModelCandidates() {
+        List<SearchResult> results = List.of(
+                new SearchResult("https://apollo.io/about", "Apollo.io", "", null),
+                new SearchResult("https://apollo.com/about", "Apollo Global Management", "", null),
+                new SearchResult("https://apollohospitals.com/about", "Apollo Hospitals", "", null));
+        when(searchClient.search(any())).thenReturn(results);
+        when(pageFetcher.fetch(any())).thenAnswer(invocation -> {
+            var request = invocation.getArgument(0, com.emi.research_agent.tools.dto.request.PageFetchRequest.class);
+            String host = request.uri().getHost();
+            String text = switch (host) {
+                case "apollo.io" -> "Apollo.io provides sales intelligence software.";
+                case "apollo.com" -> "Apollo Global Management invests in alternative assets.";
+                default -> "Apollo Hospitals operates healthcare services.";
+            };
+            return PageFetchResult.success(new PageFetchResult.FetchedPage(
+                    request.uri(), "About Apollo", null, Instant.parse("2026-12-06T00:00:00Z"), text));
+        });
+        when(geminiClient.generateJson(any())).thenReturn(new LlmResponse(
+                """
+                        {
+                          "status":"RESOLVED",
+                          "resolved_entity":{
+                            "canonical_name":"Apollo.io","domain":"apollo.io","country":"US",
+                            "selection_reason":"The sales intelligence source is the strongest match.",
+                            "evidence":[{"url":"https://apollo.io/about",
+                              "quote":"Apollo.io provides sales intelligence software."}]
+                          },
+                          "candidates":[],
+                          "explanation":"Apollo.io is the strongest match."
+                        }
+                        """,
+                "gemini-test",
+                40,
+                20));
+
+        var result = service.identify(
+                runId,
+                new Brief.CompanyInput("Apollo", null, null));
+
+        assertThat(result.status()).isEqualTo(CompanyIdentificationResult.Status.RESOLVED);
+        assertThat(result.candidates())
+                .extracting(CompanyIdentificationResult.Identity::domain)
+                .containsExactly("apollo.io", "apollo.com", "apollohospitals.com");
+        assertThat(result.candidates()).allSatisfy(candidate ->
+                assertThat(candidate.evidence()).isNotEmpty());
+    }
+
+    @Test
     void returnsNotFoundWhenSearchHasNoCandidates() {
         when(searchClient.search(any())).thenReturn(List.of());
 

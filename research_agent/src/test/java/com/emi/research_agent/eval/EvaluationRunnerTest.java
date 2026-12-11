@@ -35,7 +35,10 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class EvaluationRunnerTest {
@@ -297,6 +300,64 @@ class EvaluationRunnerTest {
 
         assertThat(result.report().cases()).hasSize(1);
         org.mockito.Mockito.verify(runService, org.mockito.Mockito.times(1)).start(any());
+    }
+
+    @Test
+    void treatsAwaitingUserAsTerminalWithoutAutoSelectingOrResuming(@TempDir Path tempDir) throws Exception {
+        Path dataset = tempDir.resolve("apollo.json");
+        Files.writeString(dataset, """
+                [{
+                  "id":"apollo-interactive",
+                  "companyName":"Apollo",
+                  "website":null,
+                  "country":null,
+                  "nonInteractive":false,
+                  "category":"AMBIGUOUS_NAME",
+                  "holdout":false,
+                  "expectedOutcome":"NEEDS_CLARIFICATION"
+                }]
+                """);
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        ResearchRunService runService = mock(ResearchRunService.class);
+        UUID runId = UUID.randomUUID();
+        when(runService.start(any())).thenReturn(new ResearchRunResult(
+                runId,
+                RunState.AWAITING_USER,
+                new BriefAssemblyResult(
+                        BriefAssemblyResult.Status.NEEDS_CLARIFICATION, null, null, null, "Choose a candidate"),
+                new RunBudgetReport(0, 0, BigDecimal.ZERO, 0, 0, 0, 0, List.of()),
+                List.of(),
+                "Choose a candidate"));
+        when(runService.status(runId)).thenReturn(statusWithIdentity(runId, RunState.AWAITING_USER, List.of(
+                new CompanyIdentificationResult.Identity("Apollo.io", "apollo.io", "US", "Sales platform",
+                        List.of(new CompanyIdentificationResult.Evidence("https://apollo.io", "Apollo", 0, 6))),
+                new CompanyIdentificationResult.Identity("Apollo Global", "apollo.com", "US", "Asset manager",
+                        List.of(new CompanyIdentificationResult.Evidence("https://apollo.com", "Apollo", 0, 6))))));
+        var judge = mock(IndependentClaimJudge.class);
+        when(judge.evaluateBrief(any(), any(), anyBoolean())).thenReturn(
+                new IndependentClaimJudge.JudgeResult(
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), List.of()));
+        var runner = new EvaluationRunner(
+                runService,
+                judge,
+                new EvalReportWriter(mapper),
+                new RunBudgetProperties(),
+                mock(BudgetManager.class),
+                new EvalProperties(dataset.toString(), tempDir.resolve("reports").toString(),
+                        true, true, false, 1000L, BigDecimal.ONE, 60),
+                mapper,
+                new DefaultResourceLoader(),
+                () -> NOW);
+
+        var result = runner.runAll();
+
+        assertThat(result.report().cases()).singleElement().satisfies(row -> {
+            assertThat(row.outcomeMatched()).isTrue();
+            assertThat(row.actualState()).isEqualTo(RunState.AWAITING_USER);
+            assertThat(row.actualStatus()).isNull();
+        });
+        verify(runService, never()).resume(any());
+        verify(runService, never()).clarify(any(), anyString());
     }
 
     private ResearchRunResult briefRunResult(

@@ -322,6 +322,194 @@ class ResearchRunServiceTest {
                         .contains("Mercury Systems (mrcy.com)"));
     }
 
+    @Test
+    void interactiveApolloWithDistinctDomainsAwaitsClarificationWithoutRunningResearch() {
+        var selected = candidate("Apollo.io", "apollo.io");
+        var candidates = List.of(
+                selected,
+                candidate("Apollo Global Management", "apollo.com"),
+                candidate("Apollo Hospitals", "apollohospitals.com"));
+        var identity = new CompanyIdentificationResult(
+                CompanyIdentificationResult.Status.RESOLVED,
+                selected,
+                candidates,
+                "The model selected Apollo.io.");
+        var harness = runHarness(identity);
+
+        ResearchRunResult result = harness.service().start(new ResearchRunRequest(
+                new Brief.CompanyInput("Apollo", null, null),
+                null,
+                false));
+
+        assertThat(result.state()).isEqualTo(RunState.AWAITING_USER);
+        assertThat(harness.service().status(result.runId()).identity().status())
+                .isEqualTo(CompanyIdentificationResult.Status.NEEDS_CLARIFICATION);
+        assertThat(harness.service().status(result.runId()).identity().candidates())
+                .extracting(CompanyIdentificationResult.Identity::domain)
+                .containsExactly("apollo.io", "apollo.com", "apollohospitals.com");
+        assertThat(harness.researchCalls().get()).isZero();
+        verify(harness.extractionService(), never()).extract(any(), any());
+        verify(harness.verificationService(), never()).verify(any(), any());
+    }
+
+    @Test
+    void nonInteractiveApolloKeepsBestCandidateAndListsAlternatives() {
+        var selected = candidate("Apollo.io", "apollo.io");
+        var identity = new CompanyIdentificationResult(
+                CompanyIdentificationResult.Status.RESOLVED,
+                selected,
+                List.of(selected, candidate("Apollo Global Management", "apollo.com")),
+                "The model selected Apollo.io.");
+        var harness = runHarness(identity);
+
+        ResearchRunResult result = harness.service().start(new ResearchRunRequest(
+                new Brief.CompanyInput("Apollo", null, null),
+                null,
+                true));
+
+        assertThat(result.state()).isEqualTo(RunState.PARTIAL);
+        var resolved = harness.service().status(result.runId()).identity().resolvedEntity();
+        assertThat(resolved.domain()).isEqualTo("apollo.io");
+        assertThat(resolved.selectionReason()).contains("Apollo Global Management (apollo.com)");
+        assertThat(harness.researchCalls().get()).isEqualTo(1);
+        verify(harness.extractionService()).extract(any(), any());
+        verify(harness.verificationService()).verify(any(), any());
+    }
+
+    @Test
+    void suppliedWebsiteSelectsMatchingCandidateAndContinues() {
+        var candidates = List.of(
+                candidate("Apollo.io", "apollo.io"),
+                candidate("Apollo Global Management", "apollo.com"),
+                candidate("Apollo Hospitals", "apollohospitals.com"));
+        var identity = new CompanyIdentificationResult(
+                CompanyIdentificationResult.Status.NEEDS_CLARIFICATION,
+                null,
+                candidates,
+                "Multiple candidates.");
+        var harness = runHarness(identity);
+
+        ResearchRunResult result = harness.service().start(new ResearchRunRequest(
+                new Brief.CompanyInput("Apollo", "https://www.apollohospitals.com/about", null),
+                null,
+                false));
+
+        assertThat(result.state()).isEqualTo(RunState.PARTIAL);
+        assertThat(harness.service().status(result.runId()).identity().resolvedEntity().domain())
+                .isEqualTo("apollohospitals.com");
+        assertThat(harness.researchCalls().get()).isEqualTo(1);
+    }
+
+    @Test
+    void suppliedNvidiaWebsiteRemainsResolved() {
+        var nvidia = candidate("NVIDIA", "nvidia.com");
+        var identity = new CompanyIdentificationResult(
+                CompanyIdentificationResult.Status.RESOLVED,
+                nvidia,
+                List.of(nvidia),
+                "The supplied NVIDIA website confirms the identity.");
+        var harness = runHarness(identity);
+
+        ResearchRunResult result = harness.service().start(new ResearchRunRequest(
+                new Brief.CompanyInput("NVIDIA", "https://www.nvidia.com", null),
+                null,
+                false));
+
+        assertThat(result.state()).isEqualTo(RunState.PARTIAL);
+        assertThat(harness.service().status(result.runId()).identity().status())
+                .isEqualTo(CompanyIdentificationResult.Status.RESOLVED);
+        assertThat(harness.researchCalls().get()).isEqualTo(1);
+    }
+
+    @Test
+    void interactiveSingleDomainDoesNotRequireClarification() {
+        var primary = candidate("Apollo", "apollo.io");
+        var sameDomain = new CompanyIdentificationResult.Identity(
+                "Apollo Sales", "www.apollo.io", "US", "Same company domain.",
+                List.of(new CompanyIdentificationResult.Evidence(
+                        "https://www.apollo.io/about", "Apollo", 0, 6)));
+        var identity = new CompanyIdentificationResult(
+                CompanyIdentificationResult.Status.RESOLVED,
+                primary,
+                List.of(primary, sameDomain),
+                "Only one candidate domain is represented.");
+        var harness = runHarness(identity);
+
+        ResearchRunResult result = harness.service().start(new ResearchRunRequest(
+                new Brief.CompanyInput("Apollo", null, null),
+                null,
+                false));
+
+        assertThat(result.state()).isEqualTo(RunState.PARTIAL);
+        assertThat(harness.service().status(result.runId()).identity().status())
+                .isEqualTo(CompanyIdentificationResult.Status.RESOLVED);
+        assertThat(harness.researchCalls().get()).isEqualTo(1);
+    }
+
+    private RunHarness runHarness(CompanyIdentificationResult identity) {
+        var store = new TestResearchStore();
+        var identification = mock(CompanyIdentificationService.class);
+        var extractionService = mock(ClaimExtractionService.class);
+        var verificationService = mock(ClaimVerificationService.class);
+        when(identification.identify(any(), any())).thenReturn(identity);
+        when(extractionService.extract(any(), any())).thenReturn(
+                new ClaimExtractionResult(ClaimExtractionResult.Status.COMPLETE, List.of(), 0, 0, 0, 0));
+        when(verificationService.verify(any(), any())).thenReturn(new ClaimVerificationResult(
+                ClaimVerificationResult.Status.COMPLETE,
+                List.of(),
+                new ClaimVerificationResult.Statistics(0, 0, 0, 0, 0),
+                0));
+        var now = Instant.parse("2026-06-01T00:00:00Z");
+        Clock clock = () -> now;
+        var toolProperties = new ToolClientProperties(
+                null, null, null, null, null,
+                new ToolClientProperties.PricingConfig(Map.of()));
+        var researchCalls = new AtomicInteger();
+        var research = new ResearchLoopResult(
+                ResearchLoopResult.Status.COMPLETE, List.of(), List.of(), 1, 1, 0, 0,
+                ResearchLoopResult.StopReason.ALL_QUESTIONS_ANSWERED);
+        var researchService = new StubResearchLoopService(research, researchCalls);
+        var assembler = new StubBriefAssembler(
+                new BriefAssemblyResult(
+                        BriefAssemblyResult.Status.UNAVAILABLE, null, null, null, "No brief"),
+                new AtomicInteger());
+        var service = new ResearchRunService(
+                identification,
+                researchService,
+                extractionService,
+                verificationService,
+                assembler,
+                store,
+                new InMemoryBudgetManager(toolProperties, clock, new RunBudgetProperties()),
+                new RunBudgetProperties(),
+                new RunCancellationRegistry(),
+                new ObjectMapper().findAndRegisterModules(),
+                clock,
+                mock(ResearchProgressPublisher.class),
+                new SecretRedactor());
+        return new RunHarness(service, researchCalls, extractionService, verificationService);
+    }
+
+    private CompanyIdentificationResult.Identity candidate(String name, String domain) {
+        return new CompanyIdentificationResult.Identity(
+                name,
+                domain,
+                "US",
+                "Source evidence supports this candidate.",
+                List.of(new CompanyIdentificationResult.Evidence(
+                        "https://" + domain,
+                        "Apollo",
+                        0,
+                        6)));
+    }
+
+    private record RunHarness(
+            ResearchRunService service,
+            AtomicInteger researchCalls,
+            ClaimExtractionService extractionService,
+            ClaimVerificationService verificationService) {
+    }
+
     private static final class StubResearchLoopService extends ResearchLoopService {
         private final ResearchLoopResult result;
         private final AtomicInteger calls;
@@ -408,6 +596,13 @@ class ResearchRunServiceTest {
         @Override
         public Optional<StepRecord> findStep(UUID runId, String stepKey) {
             return Optional.ofNullable(steps.get(stepKey));
+        }
+
+        @Override
+        public Optional<StepRecord> findLatestStepByType(UUID runId, String stepType) {
+            return steps.values().stream()
+                    .filter(step -> step.runId().equals(runId) && step.stepType().equals(stepType))
+                    .max(java.util.Comparator.comparing(StepRecord::createdAt));
         }
 
         @Override

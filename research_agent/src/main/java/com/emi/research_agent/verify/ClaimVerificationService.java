@@ -727,9 +727,6 @@ public class ClaimVerificationService {
             preparedSources = List.copyOf(preparedSources);
         }
 
-        private List<Brief.Source> sourceMetadata() {
-            return preparedSources.stream().map(PreparedSource::source).toList();
-        }
     }
 
     private record FinalizedClaim(Brief.Claim persistedClaim, Brief.Claim verifiedClaim, boolean corrected) {
