@@ -17,7 +17,6 @@ import com.emi.research_agent.tools.search.SearchClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
@@ -39,7 +38,6 @@ import java.util.regex.Pattern;
 
 // Which real company does the user mean, and can we prove it(usage CompanyIdentificationResult)? This service orchestrates the company identification process by searching for candidate pages, fetching them, and using an LLM to identify the company based on the fetched sources. It also handles caching of results and error handling.
 @Service
-@RequiredArgsConstructor
 public class CompanyIdentificationService {
     private static final String STEP_TYPE = "IDENTIFY";
     private static final int MAX_SEARCH_RESULTS = 10;
@@ -51,16 +49,34 @@ public class CompanyIdentificationService {
                     + "|reveal\\s+(the\\s+)?(system\\s+prompt|secret|api\\s+key)"
                     + "|you\\s+are\\s+now\\s+the\\s+system");
 
-    private final SearchClient searchClient;
-    private final PageFetcher pageFetcher;
-    @Qualifier("geminiLlmClient")
-    private final LlmClient geminiClient;
-    private final ResearchStore researchStore;
-    private final ObjectMapper objectMapper;
-    private final Clock clock;
-    private final PageChunker pageChunker;
-    private final JsonNode responseSchema = loadSchema();
+    private  SearchClient searchClient;
+    private  PageFetcher pageFetcher;
+    private  LlmClient geminiClient;
+    private  ResearchStore researchStore;
+    private  ObjectMapper objectMapper;
+    private  Clock clock;
+    private  PageChunker pageChunker;
+    private  JsonNode responseSchema = loadSchema();
 
+    void CompanyIdentificationResult(
+        SearchClient searchClient,
+        PageFetcher pageFetcher,
+        LlmClient geminiClient,
+        ResearchStore researchStore,
+        @Qualifier("researchAgentObjectMapper") ObjectMapper objectMapper,
+        Clock clock,
+        PageChunker pageChunker     
+    ){
+        
+        this.searchClient = searchClient;
+        this.pageFetcher = pageFetcher;
+        this.geminiClient = geminiClient;
+        this.researchStore = researchStore;
+        this.objectMapper = objectMapper;
+        this.clock = clock;
+        this.pageChunker = pageChunker;
+
+    }
 
     //Orchestrates the company identification process by searching for candidate pages, fetching them, and using an LLM to identify the company based on the fetched sources. It also handles caching of results and error handling.
     public CompanyIdentificationResult identify(UUID runId, Brief.CompanyInput input) {
