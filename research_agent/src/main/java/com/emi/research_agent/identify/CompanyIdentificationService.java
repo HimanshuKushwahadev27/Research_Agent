@@ -58,7 +58,7 @@ public class CompanyIdentificationService {
     private  PageChunker pageChunker;
     private  JsonNode responseSchema = loadSchema();
 
-    void CompanyIdentificationResult(
+    public CompanyIdentificationService(
         SearchClient searchClient,
         PageFetcher pageFetcher,
         LlmClient geminiClient,
