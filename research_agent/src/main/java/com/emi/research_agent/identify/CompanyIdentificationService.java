@@ -61,7 +61,7 @@ public class CompanyIdentificationService {
     public CompanyIdentificationService(
         SearchClient searchClient,
         PageFetcher pageFetcher,
-        LlmClient geminiClient,
+        @Qualifier("geminiLlmClient") LlmClient geminiClient,
         ResearchStore researchStore,
         @Qualifier("researchAgentObjectMapper") ObjectMapper objectMapper,
         Clock clock,
