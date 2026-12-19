@@ -63,7 +63,7 @@ public class CompanyIdentificationService {
         PageFetcher pageFetcher,
         @Qualifier("geminiLlmClient") LlmClient geminiClient,
         ResearchStore researchStore,
-        @Qualifier("researchAgentObjectMapper") ObjectMapper objectMapper,
+        ObjectMapper objectMapper,
         Clock clock,
         PageChunker pageChunker     
     ){

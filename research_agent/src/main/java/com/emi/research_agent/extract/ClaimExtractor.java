@@ -23,14 +23,24 @@ import java.util.UUID;
 // The ClaimExtractor class is responsible for extracting atomic factual claims from a research note and supporting evidence using a language model. It constructs a prompt for the model, sends the request, and parses the JSON response to return a structured list of claims. Each claim consists of the claim text and the corresponding evidence quote, ensuring that only verifiable propositions are extracted without adding any additional information from memory.
 @Service
 @Slf4j
-@RequiredArgsConstructor
+
 public class ClaimExtractor {
     private static final JsonNode RESPONSE_SCHEMA = loadSchema();
 
-    @Qualifier("geminiLlmClient")
-    private final LlmClient geminiClient;
-    private final ObjectMapper objectMapper;
-    private final ToolClientProperties toolProperties;
+    private  LlmClient geminiClient;
+    private  ObjectMapper objectMapper;
+    private  ToolClientProperties toolProperties;
+
+    public ClaimExtractor(
+            @Qualifier("geminiLlmClient") LlmClient geminiClient,
+            ObjectMapper objectMapper,
+            ToolClientProperties toolProperties
+    ) {
+        this.geminiClient = geminiClient;
+        this.objectMapper = objectMapper;
+        this.toolProperties = toolProperties;
+    }
+        
 
     public Extraction extract(UUID runId, String sourceUrl, String researchNote, String evidenceQuote) {
         BatchExtraction result = extractBatch(runId, List.of(

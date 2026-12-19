@@ -13,7 +13,6 @@ import com.emi.research_agent.tools.llm.LlmClient;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -31,20 +30,36 @@ import java.util.UUID;
 
 // Service for extracting research notes from fetched web pages, using a language model to summarize and identify relevant information.
 @Service
-@RequiredArgsConstructor
+
 public class ResearchNoteExtractor {
     private static final JsonNode RESPONSE_SCHEMA = createSchema();
     private static final String STEP_TYPE = "RESEARCH_NOTE_CHUNK_BATCH";
     private static final int MAX_CHUNKS_PER_CALL = 4;
+    private  LlmClient geminiClient;
+    private  ObjectMapper objectMapper;
+    private  PageChunker pageChunker;
+    private  ToolClientProperties toolProperties;
+    private  ResearchLoopProperties loopProperties;
+    private  ResearchStore researchStore;
+    private  Clock clock;
 
-    @Qualifier("geminiLlmClient")
-    private final LlmClient geminiClient;
-    private final ObjectMapper objectMapper;
-    private final PageChunker pageChunker;
-    private final ToolClientProperties toolProperties;
-    private final ResearchLoopProperties loopProperties;
-    private final ResearchStore researchStore;
-    private final Clock clock;
+    public ResearchNoteExtractor(
+            @Qualifier("geminiLlmClient") LlmClient geminiClient,
+            ObjectMapper objectMapper,
+            PageChunker pageChunker,
+            ToolClientProperties toolProperties,
+            ResearchLoopProperties loopProperties,
+            ResearchStore researchStore,
+            Clock clock 
+    ) {
+        this.geminiClient = geminiClient;
+        this.objectMapper = objectMapper;
+        this.pageChunker = pageChunker;
+        this.toolProperties = toolProperties;
+        this.loopProperties = loopProperties;
+        this.researchStore = researchStore;
+        this.clock = clock;
+    }
 
     public Extraction extract(
             UUID runId,

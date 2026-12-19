@@ -11,7 +11,6 @@ import com.emi.research_agent.tools.dto.request.LlmRequest;
 import com.emi.research_agent.tools.llm.LlmClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
@@ -33,20 +32,33 @@ import java.util.UUID;
 
 // Uses Gemini to create or re-create research questions and checkpoints the plan.
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class ResearchPlanner {
     private static final String STEP_TYPE = "RESEARCH_PLAN";
     private static final JsonNode RESPONSE_SCHEMA = loadSchema();
 
-    @Qualifier("geminiLlmClient")
-    private final LlmClient geminiClient;
-    private final ResearchStore researchStore;
-    private final ObjectMapper objectMapper;
-    private final Clock clock;
-    private final ToolClientProperties toolProperties;
-    private final ResearchLoopProperties loopProperties;
+    private  LlmClient geminiClient;
+    private  ResearchStore researchStore;
+    private  ObjectMapper objectMapper;
+    private  Clock clock;
+    private  ToolClientProperties toolProperties;
+    private  ResearchLoopProperties loopProperties;
 
+    public ResearchPlanner(
+            @Qualifier("geminiLlmClient") LlmClient geminiClient,
+            ResearchStore researchStore,
+            ObjectMapper objectMapper,
+            Clock clock,
+            ToolClientProperties toolProperties,
+            ResearchLoopProperties loopProperties
+    ) {
+        this.geminiClient = geminiClient;
+        this.researchStore = researchStore;
+        this.objectMapper = objectMapper;
+        this.clock = clock;
+        this.toolProperties = toolProperties;
+        this.loopProperties = loopProperties;
+    }
     // Creates a research plan for the given run, round, and remaining questions, using the resolved company identity and existing findings as context. The plan is checkpointed in the research store.
     public ResearchPlan plan(
             UUID runId,

@@ -10,7 +10,6 @@ import com.emi.research_agent.tools.dto.response.PageFetchResult;
 import com.emi.research_agent.tools.llm.LlmClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -19,16 +18,26 @@ import java.io.IOException;
 // Evaluates the relevance of a fetched web page to a research question and the resolved company identity, using a language model to assess the content. The evaluation considers the page's text, title, URL, and publication date, and returns a structured assessment indicating whether the page is relevant and the reason for that assessment.
 //in simple words it just checks if the page is relevant to the company and question using a language model
 @Service
-@RequiredArgsConstructor
 public class PageRelevanceEvaluator {
     private static final JsonNode RESPONSE_SCHEMA = createSchema();
     private static final int MAX_CONTEXT_CHUNKS = 3;
 
-    @Qualifier("geminiLlmClient")
-    private final LlmClient geminiClient;
-    private final ObjectMapper objectMapper;
-    private final PageChunker pageChunker;
-    private final ToolClientProperties toolProperties;
+    private  LlmClient geminiClient;
+    private  ObjectMapper objectMapper;
+    private  PageChunker pageChunker;
+    private  ToolClientProperties toolProperties;
+
+    public PageRelevanceEvaluator(
+            @Qualifier("geminiLlmClient") LlmClient geminiClient,
+            ObjectMapper objectMapper,
+            PageChunker pageChunker,
+            ToolClientProperties toolProperties
+    ) {
+        this.geminiClient = geminiClient;
+        this.objectMapper = objectMapper;
+        this.pageChunker = pageChunker;
+        this.toolProperties = toolProperties;
+    }
 
     public Assessment evaluate(
             java.util.UUID runId,
